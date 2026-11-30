@@ -7703,17 +7703,19 @@ private var receivedMp3File: File? = null
                             activityScope.launch {
                                 if (generation != conversationStartGeneration) return@launch
                                 try {
-                                    val enabled = room?.localParticipant?.setMicrophoneEnabled(true) ?: false
-                                    if (!enabled) {
+                                    // The parent microphone must remain muted when a live
+                                    // conversation starts. Child audio reception is independent.
+                                    val muted = room?.localParticipant?.setMicrophoneEnabled(false) ?: false
+                                    if (!muted) {
                                         conversationStartInFlight = false
                                         requestRemoteAudio(code, "talk_stop") { _, _ -> }
-                                        renderLiveConversationPage("Mikrofon ortu gagal diaktifkan")
+                                        renderLiveConversationPage("Mikrofon ortu gagal dimute")
                                         return@launch
                                     }
                                     conversationStartInFlight = false
                                     isConversationActive = true
-                                    isMicrophoneActive = true
-                                    parentConversationMuted = false
+                                    isMicrophoneActive = false
+                                    parentConversationMuted = true
                                     if (!parentDriveBackupPausedForAudioLive) {
                                         parentDriveBackupPausedForAudioLive = ParentDriveBackupMediaGate.pause(
                                             this@MainActivity,
