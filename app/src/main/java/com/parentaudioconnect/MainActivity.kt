@@ -337,58 +337,56 @@ private var receivedMp3File: File? = null
         val title = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(9), dp(14), dp(9))
+            setPadding(dp(15), dp(10), dp(15), dp(10))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(16, 43, 33), Color.rgb(25, 91, 67), Color.rgb(40, 116, 84))
+                intArrayOf(Color.rgb(239, 252, 244), Color.rgb(220, 246, 229), Color.rgb(248, 255, 250))
             ).apply {
-                cornerRadius = dp(19).toFloat()
-                setStroke(dp(1), Color.argb(68, 255, 255, 255))
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.rgb(170, 222, 188))
             }
             elevation = dp(3).toFloat()
-
-            addView(TextView(this@MainActivity).apply {
-                text = "PARENTAL CARE  •  FAMILY CONNECT"
-                textSize = 10f
-                letterSpacing = 0.13f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(Color.rgb(202, 229, 213))
-            })
 
             val brandRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(3), 0, dp(1))
+                setPadding(0, 0, 0, 0)
             }
             brandRow.addView(TextView(this@MainActivity).apply {
                 text = "lim45ekawan"
-                textSize = 23f
-                letterSpacing = 0.005f
+                textSize = 24f
+                letterSpacing = 0.025f
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(Color.WHITE)
+                setTextColor(Color.rgb(13, 91, 53))
+                setShadowLayer(1.5f, 0f, 1f, Color.argb(35, 12, 91, 53))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
             brandRow.addView(TextView(this@MainActivity).apply {
                 text = "BantengMati"
                 textSize = 10f
-                letterSpacing = 0.035f
+                letterSpacing = 0.045f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                setPadding(dp(12), dp(7), dp(12), dp(7))
-                background = GradientDrawable().apply {
-                    setColor(Color.argb(46, 255, 255, 255))
+                setPadding(dp(13), dp(8), dp(13), dp(8))
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.rgb(22, 145, 75), Color.rgb(8, 105, 54))
+                ).apply {
                     cornerRadius = dp(20).toFloat()
-                    setStroke(dp(1), Color.argb(85, 255, 255, 255))
+                    setStroke(dp(1), Color.rgb(133, 221, 157))
                 }
             })
             addView(brandRow)
 
-            addView(TextView(this@MainActivity).apply {
-                text = "Ruang kendali bersama"
-                textSize = 13.5f
-                setTextColor(Color.rgb(225, 240, 230))
-                letterSpacing = 0.015f
+            addView(View(this@MainActivity).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.argb(0, 36, 165, 85), Color.rgb(74, 190, 111), Color.argb(0, 36, 165, 85))
+                )
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)).apply {
+                    topMargin = dp(7)
+                }
             })
         }
 
@@ -497,8 +495,7 @@ private var receivedMp3File: File? = null
             orientation = LinearLayout.VERTICAL
         }
         childActivityRowsContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+            orientation = LinearLayout.VERTICAL        }
         childDeviceStatusText = createChildActivityCard("📊", "RIWAYAT PENGGUNAAN (24 JAM)", childUsageRowsContainer)
         childAppActivityStatusText = createChildActivityCard("📱", "APLIKASI TERAKHIR DIBUKA", childActivityRowsContainer)
         addChildActivityRow(childUsageRowsContainer, "Menunggu data dari perangkat anak...")
@@ -997,8 +994,7 @@ private var receivedMp3File: File? = null
         val statusHeading = TextView(this).apply {
             text = "STATUS APLIKASI"
             textSize = 11.5f
-            setTextColor(Color.rgb(49, 82, 145))
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.rgb(49, 82, 145))            setTypeface(null, android.graphics.Typeface.BOLD)
             letterSpacing = 0.085f
             setPadding(dp(4), dp(8), dp(4), dp(4))
         }
@@ -1497,8 +1493,7 @@ private var receivedMp3File: File? = null
         childAppActivityPanel.visibility = View.GONE
         childNotificationPanel.visibility = View.GONE
         childGalleryPanel.visibility = View.GONE
-        parentOnlyViews.forEach { it.visibility = View.GONE }
-        additionalControlsHeading.visibility = View.GONE
+        parentOnlyViews.forEach { it.visibility = View.GONE }        additionalControlsHeading.visibility = View.GONE
         actionButtonsRow.visibility = View.GONE
         parentButton.visibility = View.GONE
         childButton.visibility = View.GONE
@@ -1997,8 +1992,7 @@ private var receivedMp3File: File? = null
         renamePromptedCodes.clear()
         selectedChildCode = null
         pendingPairingCode = null
-        invalidatePendingRoomConnection()
-        getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+        invalidatePendingRoomConnection()        getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
             .remove("pair_role")
             .remove("pair_code")
             .remove("selected_child_code")
@@ -2497,8 +2491,7 @@ private var receivedMp3File: File? = null
                         registerDeviceToken(savedCode, savedRole, token)
                     }
                 }
-            }
-            .addOnFailureListener {
+            }            .addOnFailureListener {
                 // Keep the app usable if token retrieval is temporarily unavailable.
             }
     }
@@ -2997,8 +2990,7 @@ private var receivedMp3File: File? = null
         }
 
         override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val duration = gif.duration().takeIf { it > 0 } ?: 1000
+            super.onDraw(canvas)            val duration = gif.duration().takeIf { it > 0 } ?: 1000
             gif.setTime(((SystemClock.uptimeMillis() - startedAt) % duration).toInt())
             val side = dp(34).toFloat()
             val scale = minOf(side / gif.width().coerceAtLeast(1), side / gif.height().coerceAtLeast(1))
@@ -3497,8 +3489,7 @@ private var receivedMp3File: File? = null
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
-            details.addView(TextView(this).apply {
-                text = presence.first
+            details.addView(TextView(this).apply {                text = presence.first
                 textSize = 9f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 letterSpacing = 0.005f
@@ -3997,8 +3988,7 @@ private var receivedMp3File: File? = null
             .getBoolean("child_location_sharing_enabled", false)
         childLocationPanel.text = if (enabled) {
             "📍  BERBAGI LOKASI AKTIF\nLokasi perangkat ini dibagikan ke HP orang tua. Ketuk untuk menghentikan."
-        } else {
-            "📍  BERBAGI LOKASI HP INI\nNonaktif • Ketuk untuk membaca penjelasan dan mengaktifkan berbagi lokasi"
+        } else {            "📍  BERBAGI LOKASI HP INI\nNonaktif • Ketuk untuk membaca penjelasan dan mengaktifkan berbagi lokasi"
         }
         childLocationPanel.setTextColor(
             if (enabled) Color.rgb(28, 130, 83) else Color.rgb(35, 53, 88)
@@ -4497,8 +4487,7 @@ private var receivedMp3File: File? = null
     }
 
     private fun requestCameraPlaybackCaptureConsent() {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
-            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
                 .putBoolean("remote_camera_audio_consent", true).apply()
             armRemoteCameraStandby()
             return
@@ -4997,8 +4986,7 @@ private var receivedMp3File: File? = null
             getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
                 .putBoolean("child_parent_media_server_confirmed", false)
                 .putBoolean("child_parent_media_receive_consent", false).apply()
-            updateChildGalleryPanel()
-            Toast.makeText(this,
+            updateChildGalleryPanel()            Toast.makeText(this,
                 "Persetujuan penerimaan belum tersimpan di server: ${error.localizedMessage ?: "periksa koneksi"}",
                 Toast.LENGTH_LONG).show()
         }
@@ -5497,8 +5485,7 @@ private var receivedMp3File: File? = null
                 authorization.authorize { token, error ->
                     runOnUiThread {
                         if (token.isNullOrBlank()) {
-                            status.text = "Belum terhubung: ${error ?: "izin tidak diberikan"}"
-                            googleDriveAccessToken = null
+                            status.text = "Belum terhubung: ${error ?: "izin tidak diberikan"}"                            googleDriveAccessToken = null
                         } else {
                             googleDriveAccessToken = token
                             getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
@@ -5997,8 +5984,7 @@ private var receivedMp3File: File? = null
         listOf("Semua", "Foto", "Video").forEach { filter ->
             val tab = TextView(this).apply {
                 text = filter
-                textSize = 12.5f
-                setTypeface(null, android.graphics.Typeface.BOLD)
+                textSize = 12.5f                setTypeface(null, android.graphics.Typeface.BOLD)
                 gravity = Gravity.CENTER
                 val selected = parentGalleryFilter == filter
                 setTextColor(if (selected) Color.rgb(33, 83, 48) else Color.rgb(67, 104, 73))
@@ -6497,8 +6483,7 @@ private var receivedMp3File: File? = null
                         .setMultiChoiceItems(labels, selected) { _, which, checked ->
                             selected[which] = checked
                         }
-                        .setNegativeButton("Batal", null)
-                        .setPositiveButton("Simpan") { _, _ ->
+                        .setNegativeButton("Batal", null)                        .setPositiveButton("Simpan") { _, _ ->
                             val allowed = appEntries.filterIndexed { index, _ -> selected[index] }.map { it.key }
                             pairingRef.update("notificationAllowedPackages", allowed)
                                 .addOnSuccessListener {
@@ -6997,8 +6982,7 @@ private var receivedMp3File: File? = null
         document.get()
             .addOnSuccessListener { snapshot ->
 
-                if (!snapshot.exists()) {
-                    statusText.text = "Kode tidak ditemukan atau kedaluwarsa"
+                if (!snapshot.exists()) {                    statusText.text = "Kode tidak ditemukan atau kedaluwarsa"
                     return@addOnSuccessListener
                 }
 
@@ -7497,8 +7481,7 @@ private var receivedMp3File: File? = null
         parentDriveBackupPausedForAudioLive = false
         statusText.text = message
         requestRemoteAudio(code, "talk_stop") { sent, error ->
-            if (!sent) {
-                statusText.text = "$message • perintah mematikan mikrofon anak belum terkirim: ${error ?: "koneksi"}"
+            if (!sent) {                statusText.text = "$message • perintah mematikan mikrofon anak belum terkirim: ${error ?: "koneksi"}"
             }
         }
     }
@@ -7997,7 +7980,6 @@ private var receivedMp3File: File? = null
         }
     }
     
-
 private fun openMp3Picker() {
     if (currentRole != "parent") {
         statusText.text = "Hanya HP orang tua yang dapat mengirim MP3"
