@@ -53,6 +53,11 @@ class CameraViewerActivity : Activity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var room: Room? = null
+    private var cameraAudioRoom: Room? = null
+    private var cameraAudioEventsJob: kotlinx.coroutines.Job? = null
+    private var cameraAudioReconnectJob: kotlinx.coroutines.Job? = null
+    private var cameraAudioConnecting = false
+    private var cameraAudioServerId: String? = null
     private var roomEventsJob: kotlinx.coroutines.Job? = null
     private var reconnectJob: kotlinx.coroutines.Job? = null
     private var connecting = false
@@ -308,6 +313,8 @@ class CameraViewerActivity : Activity() {
                 withContext(Dispatchers.IO) {
                     postJson("$WORKER_BASE/select-server", selection)
                 }
+                cameraAudioServerId = liveKitConnection.serverId
+                connectToCameraAudioRoom(idToken, liveKitConnection.serverId)
                 room = activeRoom
                 status.text = "Server disamakan • meminta kamera HP anak…"
                 sendCameraCommand("start", "front", closeAfter = false)
@@ -323,6 +330,99 @@ class CameraViewerActivity : Activity() {
                 scheduleCameraReconnect(null)
             } finally {
                 connecting = false
+            }
+        }
+    }
+
+    private fun connectToCameraAudioRoom(idToken: String, serverId: String) {
+        if (cameraAudioConnecting || isFinishing || isDestroyed) return
+        cameraAudioConnecting = true
+        cameraAudioReconnectJob?.cancel()
+        cameraAudioReconnectJob = null
+        scope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    postJson("$WORKER_BASE/camera-audio-token", JSONObject()
+                        .put("idToken", idToken)
+                        .put("code", code)
+                        .put("preferredServerId", serverId))
+                }
+                if (response.optString("role") != "parent") {
+                    throw IllegalStateException("Akun ini tidak memiliki akses audio kamera")
+                }
+                val connection = LiveCameraFailover.connectWithServer(
+                    response = response,
+                    createRoom = {
+                        LiveKit.create(
+                            appContext = applicationContext,
+                            overrides = LiveKitOverrides(
+                                audioOptions = AudioOptions(
+                                    audioOutputType = AudioType.MediaAudioType()
+                                )
+                            )
+                        )
+                    },
+                    prepareRoom = { candidateRoom ->
+                        cameraAudioRoom = candidateRoom
+                        cameraAudioEventsJob?.cancel()
+                        cameraAudioEventsJob = launch {
+                            candidateRoom.events.collect { event ->
+                                when (event) {
+                                    is RoomEvent.TrackSubscribed -> {
+                                        val track = event.track
+                                        if (track is RemoteAudioTrack) runOnUiThread {
+                                            remoteAudioTracks.add(track)
+                                            updateRemoteAudioOutput()
+                                        }
+                                    }
+                                    is RoomEvent.Disconnected -> {
+                                        if (cameraAudioRoom === candidateRoom) {
+                                            cameraAudioRoom = null
+                                            remoteAudioTracks.clear()
+                                            scheduleCameraAudioReconnect()
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                )
+                if (cameraAudioRoom !== connection.room) {
+                    try { connection.room.disconnect() } catch (_: Exception) { }
+                    try { connection.room.release() } catch (_: Exception) { }
+                    throw IllegalStateException("Koneksi audio kamera terputus saat proses penyambungan")
+                }
+                runOnUiThread {
+                    if (!audioMuted) updateRemoteAudioOutput()
+                    if (remoteAudioTracks.isEmpty()) status.text = "Kamera terhubung • menunggu audio HP anak…"
+                }
+            } catch (error: Exception) {
+                cameraAudioRoom = null
+                cameraAudioEventsJob?.cancel()
+                cameraAudioEventsJob = null
+                runOnUiThread {
+                    status.text = "Kamera terhubung • audio terpisah sedang menyambung ulang"
+                }
+                scheduleCameraAudioReconnect()
+            } finally {
+                cameraAudioConnecting = false
+            }
+        }
+    }
+
+    private fun scheduleCameraAudioReconnect() {
+        if (cameraAudioReconnectJob?.isActive == true || isFinishing || isDestroyed) return
+        val serverId = cameraAudioServerId ?: return
+        cameraAudioReconnectJob = scope.launch {
+            kotlinx.coroutines.delay(2500)
+            while (cameraAudioConnecting && !isFinishing && !isDestroyed) {
+                kotlinx.coroutines.delay(400)
+            }
+            if (!isFinishing && !isDestroyed && cameraAudioRoom == null) {
+                val idToken = FirebaseAuth.getInstance().currentUser
+                    ?.getIdToken(false)?.awaitResult()?.token ?: return@launch
+                connectToCameraAudioRoom(idToken, serverId)
             }
         }
     }
@@ -492,12 +592,24 @@ class CameraViewerActivity : Activity() {
     override fun onDestroy() {
         reconnectJob?.cancel()
         reconnectJob = null
+        cameraAudioReconnectJob?.cancel()
+        cameraAudioReconnectJob = null
+        cameraAudioEventsJob?.cancel()
+        cameraAudioEventsJob = null
         scope.cancel()
         roomEventsJob?.cancel()
         roomEventsJob = null
         val activeRoom = room
         room = null
+        val activeAudioRoom = cameraAudioRoom
+        cameraAudioRoom = null
+        remoteAudioTracks.clear()
         try { renderer.release() } catch (_: Exception) { }
+        if (activeAudioRoom != null) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try { activeAudioRoom.disconnect() } finally { activeAudioRoom.release() }
+            }
+        }
         if (activeRoom != null) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 try { activeRoom.disconnect() } finally { activeRoom.release() }
