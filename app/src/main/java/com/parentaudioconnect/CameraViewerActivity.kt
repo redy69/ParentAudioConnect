@@ -402,7 +402,7 @@ class CameraViewerActivity : Activity() {
                         }
                     }
                 )
-                if (cameraAudioRoom !== connection.room) {
+                if (audioMuted || isFinishing || isDestroyed || cameraAudioRoom !== connection.room) {
                     try { connection.room.disconnect() } catch (_: Exception) { }
                     try { connection.room.release() } catch (_: Exception) { }
                     throw IllegalStateException("Koneksi audio kamera terputus saat proses penyambungan")
