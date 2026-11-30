@@ -123,7 +123,7 @@ class CameraViewerActivity : Activity() {
             ))
         }
         val resolutionSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@CameraViewerActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("240p", "360p", "480p", "540p", "720p"))
+            adapter = ArrayAdapter(this@CameraViewerActivity, android.R.layout.simple_spinner_item, arrayOf("240p", "360p", "480p", "540p", "720p")).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             setSelection(4)
             minimumWidth = dp(88)
             setPadding(dp(6), 0, dp(6), 0)
@@ -194,7 +194,7 @@ class CameraViewerActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10) })
         // Match AirDroid's visible portrait video window at 2:3 (width:height).
-        // Keep the child's existing 4:3 1080p camera capture unchanged.
+        // Keep the 4:3 camera framing consistent across the selectable presets.
         val previewWidthPx = resources.displayMetrics.widthPixels - dp(24)
         val previewHeightPx = (previewWidthPx * 3f / 2f).toInt()
         // Keep the preview vertically centered in the available space between
