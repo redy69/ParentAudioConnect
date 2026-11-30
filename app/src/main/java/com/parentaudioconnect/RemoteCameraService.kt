@@ -62,6 +62,7 @@ import kotlin.coroutines.resumeWithException
  * FCM can activate the camera only while this already-running service is armed.
  * The camera automatically turns off after ten minutes.
  */
+@OptIn(ExperimentalCamera2Interop::class)
 class RemoteCameraService : LifecycleService() {
 
     companion object {
@@ -445,6 +446,7 @@ class RemoteCameraService : LifecycleService() {
                 // Audio is strictly opt-in from the parent. Opening Camera Live
                 // must never create an audio room or start playback capture.
                 updateNotification("KAMERA AKTIF • menunggu perintah audio orang tua")
+                if (cameraAudioMicEnabled || cameraAudioInternalEnabled) startCameraAudioOnDemand()
                 delay(MAX_CAMERA_SESSION_MS)
                 stopCamera("Sesi kamera berakhir otomatis setelah 10 menit")
             } catch (error: CancellationException) {
@@ -548,6 +550,18 @@ class RemoteCameraService : LifecycleService() {
 
     private fun setCameraAudioSource(internal: Boolean, enabled: Boolean) {
         if (internal) cameraAudioInternalEnabled = enabled else cameraAudioMicEnabled = enabled
+        if (internal && enabled && (!hasCameraAudioConsent() || mediaProjection == null)) {
+            cameraAudioInternalEnabled = false
+            updateNotification("Izin audio internal belum aktif di HP anak")
+            if (cameraAudioMicEnabled && cameraAudioRoom != null) {
+                scope.launch {
+                    val track = cameraAudioRoom?.localParticipant
+                        ?.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+                    if (track != null) applyCameraAudioSources(track)
+                }
+            }
+            return
+        }
         if (!cameraAudioMicEnabled && !cameraAudioInternalEnabled) {
             cameraAudioStartJob?.cancel()
             cameraAudioStartJob = null
@@ -704,6 +718,7 @@ class RemoteCameraService : LifecycleService() {
     }
 
     private fun setCameraResolution(requested: String) {
+        if (cameraFacing == "back") setCameraTorch(false)
         val resolution = requested.takeIf { it in setOf("240", "360", "480", "540", "720") } ?: "360"
         cameraResolution = resolution
         scope.launch {
@@ -747,6 +762,7 @@ class RemoteCameraService : LifecycleService() {
     }
 
     private fun switchCamera(facing: String) {
+        if (cameraFacing == "back") setCameraTorch(false)
         cameraFacing = if (facing == "front") "front" else "back"
         scope.launch {
             try {
