@@ -14,6 +14,7 @@ on:
       - ui/liquid-glass-child-status
       - ui/dark-emerald-glass-dashboard
       - feature/live-camera-environment-audio
+      - feature/camera-audio-separate-projection
       - feature/gallery-turn-fallback
 
 permissions:
