@@ -89,7 +89,8 @@ class RemoteCameraService : LifecycleService() {
         private const val NOTIFICATION_ID = 4301
         private const val CAMERA_URL = "https://parent-audio-token.yudhis-r15.workers.dev/camera-token"
         private const val CAMERA_AUDIO_URL = "https://parent-audio-token.yudhis-r15.workers.dev/camera-audio-token"
-        private const val MAX_CAMERA_SESSION_MS = 10 * 60 * 1000L
+        private const val MAX_CAMERA_SESSION_MS = 30 * 60 * 1000L
+        private const val MAX_FLASH_SESSION_MS = 5 * 60 * 1000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -105,6 +106,8 @@ class RemoteCameraService : LifecycleService() {
     private var cameraTrack: LocalVideoTrack? = null
     private var cameraXProvider: CameraXProvider? = null
     private var cameraStopJob: Job? = null
+    private var flashStopJob: Job? = null
+    @Volatile private var flashEnabled = false
     private var roomEventsJob: Job? = null
     private var reconnectJob: Job? = null
     private var pendingCameraRequestId: String? = null
@@ -448,7 +451,7 @@ class RemoteCameraService : LifecycleService() {
                 updateNotification("KAMERA AKTIF • menunggu perintah audio orang tua")
                 if (cameraAudioMicEnabled || cameraAudioInternalEnabled) startCameraAudioOnDemand()
                 delay(MAX_CAMERA_SESSION_MS)
-                stopCamera("Sesi kamera berakhir otomatis setelah 10 menit")
+                stopCamera("Sesi kamera berakhir otomatis setelah 30 menit")
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -621,6 +624,15 @@ class RemoteCameraService : LifecycleService() {
 
     private fun setCameraTorch(enabled: Boolean) {
         val track = cameraTrack
+        if (!enabled) {
+            flashStopJob?.cancel()
+            flashStopJob = null
+            flashEnabled = false
+            try {
+                track?.capturer?.getCameraX()?.value?.cameraControl?.enableTorch(false)
+            } catch (_: Exception) { }
+            return
+        }
         if (track == null || cameraFacing != "back") {
             updateNotification("Flash hanya tersedia saat kamera belakang aktif")
             return
@@ -631,8 +643,21 @@ class RemoteCameraService : LifecycleService() {
                 updateNotification("Perangkat ini tidak mendukung flash kamera")
                 return
             }
-            camera.cameraControl.enableTorch(enabled)
+            camera.cameraControl.enableTorch(true)
+            flashEnabled = true
+            flashStopJob?.cancel()
+            flashStopJob = scope.launch {
+                delay(MAX_FLASH_SESSION_MS)
+                val activeTrack = cameraTrack
+                try {
+                    activeTrack?.capturer?.getCameraX()?.value?.cameraControl?.enableTorch(false)
+                } catch (_: Exception) { }
+                flashEnabled = false
+                flashStopJob = null
+                updateNotification("Flash dimatikan otomatis setelah 5 menit • kamera tetap aktif")
+            }
         } catch (error: Exception) {
+            flashEnabled = false
             updateNotification("Flash tidak dapat diubah: ${error.localizedMessage ?: "tidak didukung"}")
         }
     }
@@ -782,6 +807,7 @@ class RemoteCameraService : LifecycleService() {
 
     private fun stopCamera(message: String) {
 
+        setCameraTorch(false)
         cameraStopJob?.cancel()
         cameraStopJob = null
         cameraAudioStartJob?.cancel()
@@ -803,6 +829,9 @@ class RemoteCameraService : LifecycleService() {
     }
 
     private fun disarm() {
+        setCameraTorch(false)
+        flashStopJob?.cancel()
+        flashStopJob = null
         reconnectJob?.cancel()
         reconnectJob = null
         roomEventsJob?.cancel()
@@ -913,6 +942,9 @@ class RemoteCameraService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        setCameraTorch(false)
+        flashStopJob?.cancel()
+        flashStopJob = null
         cameraStopJob?.cancel()
 
         reconnectJob?.cancel()
