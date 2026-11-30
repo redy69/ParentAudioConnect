@@ -350,7 +350,7 @@ export default {
           return jsonResponse({ error: "Invalid request ID" }, 400);
         }
         const action = body.action || "start";
-        const commands = { start: "CAMERA_START", switch: "CAMERA_SWITCH", stop: "CAMERA_STOP", resolution: "CAMERA_RESOLUTION" };
+        const commands = { start: "CAMERA_START", switch: "CAMERA_SWITCH", stop: "CAMERA_STOP", resolution: "CAMERA_RESOLUTION", audio_start: "CAMERA_AUDIO_START", audio_stop: "CAMERA_AUDIO_STOP" };
         const command = commands[action];
         if (!command) return jsonResponse({ error: "Invalid camera action" }, 400);
         const facing = body.facing === "front" ? "front" : "back";
