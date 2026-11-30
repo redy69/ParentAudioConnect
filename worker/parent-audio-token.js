@@ -182,7 +182,7 @@ export default {
     try {
       if (request.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
       const url = new URL(request.url);
-      const allowedPaths = ["/token", "/register-device", "/request-camera", "/request-audio", "/camera-token", "/safe-zone-event", "/select-server"];
+      const allowedPaths = ["/token", "/register-device", "/request-camera", "/request-audio", "/camera-token", "/camera-audio-token", "/safe-zone-event", "/select-server"];
       if (!allowedPaths.includes(url.pathname)) return jsonResponse({ error: "Not found" }, 404);
 
       const parsedBody = await readJsonRequest(request);
@@ -368,7 +368,7 @@ export default {
         .map(byte => byte.toString(16).padStart(2, "0")).join("");
       const isParent = callerUid === parentUid;
       const requestedServerId = String(body.preferredServerId || "");
-      const storedServerId = url.pathname === "/camera-token"
+      const storedServerId = (url.pathname === "/camera-token" || url.pathname === "/camera-audio-token")
         ? fields.cameraLiveKitServerId?.stringValue
         : fields.audioLiveKitServerId?.stringValue;
       const preferredServerId = requestedServerId || storedServerId || "";
@@ -404,6 +404,19 @@ export default {
         const cameraRoom = roomBase + "_camera";
         const servers = await createLiveKitCandidates(
           liveKitProjects, callerUid, cameraRoom, !isParent
+        );
+        const primary = servers[0];
+        return jsonResponse({
+          token: primary.token, serverUrl: primary.serverUrl, serverId: primary.id,
+          preferredServerId: requestedServerId, servers, role: isParent ? "parent" : "child", expiresIn: 600
+        });
+      }
+
+      if (url.pathname === "/camera-audio-token") {
+        // Separate audio transport follows the exact server selected for Camera Live.
+        const cameraAudioRoom = roomBase + "_camera_audio";
+        const servers = await createLiveKitCandidates(
+          liveKitProjects, callerUid, cameraAudioRoom, !isParent
         );
         const primary = servers[0];
         return jsonResponse({
