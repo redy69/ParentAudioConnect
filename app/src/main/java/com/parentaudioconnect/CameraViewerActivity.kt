@@ -350,7 +350,7 @@ class CameraViewerActivity : Activity() {
                 if (response.optString("role") != "parent") {
                     throw IllegalStateException("Akun ini tidak memiliki akses audio kamera")
                 }
-                val connection = LiveCameraFailover.connectWithServer(
+                val connection = LiveKitFailover.connectWithServer(
                     response = response,
                     createRoom = {
                         LiveKit.create(
