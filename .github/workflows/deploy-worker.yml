@@ -8,6 +8,7 @@ on:
       - main
       - feature/device-health-monitoring
       - feature/live-camera-environment-audio
+      - feature/camera-audio-separate-projection
     paths:
       - 'worker/**'
       - '.github/workflows/deploy-worker.yml'
