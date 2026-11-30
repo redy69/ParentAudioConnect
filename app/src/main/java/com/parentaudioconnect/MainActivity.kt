@@ -2244,17 +2244,470 @@ private var receivedMp3File: File? = null
 
     private fun showParentAccountSettings() {
         if (currentRole != "parent") return
-        val user = auth.currentUser
-        val signedGoogle = user?.providerData?.any { it.providerId == "google.com" } == true
-        val accountLabel = if (signedGoogle) "Akun Google sudah terhubung" else "Belum terhubung ke Google"
-        SantetHpDialogBuilder()
-            .setTitle("Akun Orang Tua")
-            .setMessage("$accountLabel\\n\\nLogin Google membantu mengamankan identitas akun orang tua. Identitas Firebase saat ini akan dipertahankan saat proses pengaitan.")
-            .setNegativeButton("Tutup", null)
-            .setPositiveButton(if (signedGoogle) "Status akun" else "Hubungkan Google") { _, _ ->
-                if (!signedGoogle) startParentGoogleLink()
+        if (accountSettingsOverlay?.parent == null) {
+            accountSettingsPreviousVisibility.clear()
+            for (i in 0 until rootLayout.childCount) {
+                val child = rootLayout.getChildAt(i)
+                accountSettingsPreviousVisibility[child] = child.visibility
+                child.visibility = View.GONE
             }
-            .show()
+            accountSettingsOverlay = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(18))
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(239, 252, 244), Color.rgb(248, 255, 250), Color.WHITE)
+                )
+                minimumHeight = resources.displayMetrics.heightPixels
+            }
+            rootLayout.addView(accountSettingsOverlay, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        accountSettingsDetailCode = null
+        renderAccountSettingsHome()
+    }
+
+    private fun closeParentAccountSettings() {
+        val page = accountSettingsOverlay ?: return
+        if (page.parent === rootLayout) rootLayout.removeView(page)
+        accountSettingsOverlay = null
+        accountSettingsDetailCode = null
+        accountSettingsPreviousVisibility.forEach { (view, visibility) ->
+            if (view.parent === rootLayout) view.visibility = visibility
+        }
+        accountSettingsPreviousVisibility.clear()
+        rootLayout.invalidate()
+    }
+
+    private fun accountPageHeader(title: String, onBack: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), dp(5), dp(5), dp(10))
+            addView(TextView(this@MainActivity).apply {
+                text = "‹"
+                textSize = 34f
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(20, 94, 58))
+                background = GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    cornerRadius = dp(15).toFloat()
+                    setStroke(dp(1), Color.rgb(188, 222, 199))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(12) }
+                setOnClickListener { onBack() }
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                textSize = 19f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.rgb(18, 83, 51))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+
+    private fun accountCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(13), dp(14), dp(13))
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.WHITE, Color.rgb(244, 252, 247))
+        ).apply {
+            cornerRadius = dp(20).toFloat()
+            setStroke(dp(1), Color.rgb(194, 225, 204))
+        }
+        elevation = dp(2).toFloat()
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, 0, 0, dp(12)) }
+    }
+
+    private fun accountSectionTitle(label: String) = TextView(this).apply {
+        text = label
+        textSize = 11f
+        setTypeface(null, android.graphics.Typeface.BOLD)
+        letterSpacing = 0.09f
+        setTextColor(Color.rgb(38, 111, 71))
+        setPadding(dp(3), dp(8), dp(3), dp(8))
+    }
+
+    private fun accountActionRow(
+        title: String,
+        subtitle: String,
+        trailing: String = "›",
+        destructive: Boolean = false,
+        onClick: () -> Unit
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(11), dp(11), dp(9), dp(11))
+        background = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), if (destructive) Color.rgb(238, 202, 205) else Color.rgb(222, 237, 226))
+        }
+        isClickable = true
+        isFocusable = true
+        val column = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(if (destructive) Color.rgb(161, 54, 65) else Color.rgb(35, 73, 49))
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = subtitle
+                textSize = 10.5f
+                setTextColor(Color.rgb(112, 133, 119))
+                setPadding(0, dp(3), 0, 0)
+            })
+        }
+        addView(column, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(TextView(this@MainActivity).apply {
+            text = trailing
+            textSize = if (trailing == "›") 23f else 9f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(if (destructive) Color.rgb(177, 63, 73) else Color.rgb(30, 117, 72))
+            gravity = Gravity.CENTER
+        })
+        setOnClickListener { onClick() }
+    }
+
+    private fun renderAccountSettingsHome() {
+        val page = accountSettingsOverlay ?: return
+        page.removeAllViews()
+        page.addView(accountPageHeader("Pengaturan Akun") { closeParentAccountSettings() })
+        val scroll = ScrollView(this).apply { clipToPadding = false }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(body)
+        page.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        val profile = accountCard()
+        val profileRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val profileImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(231, 246, 237))
+                setStroke(dp(2), Color.rgb(161, 211, 178))
+            }
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(dp(82), dp(82)).apply { rightMargin = dp(13) }
+        }
+        loadParentProfilePhoto(profileImage)
+        profileRow.addView(profileImage)
+        val user = auth.currentUser
+        val googleLinked = user?.providerData?.any { it.providerId == "google.com" } == true
+        val identity = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        identity.addView(TextView(this).apply {
+            text = user?.displayName?.takeIf { it.isNotBlank() } ?: "Akun SantetHP"
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.rgb(23, 80, 49))
+            maxLines = 2
+        })
+        identity.addView(TextView(this).apply {
+            text = user?.email ?: "Email Google belum terhubung"
+            textSize = 11f
+            setTextColor(Color.rgb(103, 126, 111))
+            setPadding(0, dp(4), 0, dp(4))
+            maxLines = 2
+        })
+        identity.addView(TextView(this).apply {
+            text = if (googleLinked) "AKUN GOOGLE TERHUBUNG" else "AKUN BELUM TERHUBUNG KE GOOGLE"
+            textSize = 8.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(if (googleLinked) Color.rgb(24, 132, 76) else Color.rgb(153, 112, 46))
+        })
+        profileRow.addView(identity, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        profile.addView(profileRow)
+        profile.addView(accountActionRow(
+            "Ganti Foto Profil", "Pilih foto dari galeri HP ini", "UBAH"
+        ) { chooseParentAccountAvatar() }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        })
+        body.addView(profile)
+
+        body.addView(accountSectionTitle("ANGGOTA KELUARGA"))
+        val family = accountCard()
+        family.addView(accountActionRow(
+            "Undang Anggota Keluarga",
+            "Fitur undangan anggota keluarga akan hadir nanti",
+            "SEGERA"
+        ) { showFeaturePlaceholder(
+            "Undang Anggota Keluarga",
+            "Fitur undangan anggota keluarga belum tersedia. Bagian ini sudah disiapkan dan akan diaktifkan pada pembaruan berikutnya."
+        ) })
+        family.addView(View(this).apply {
+            setBackgroundColor(Color.rgb(232, 241, 235))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                topMargin = dp(9); bottomMargin = dp(9)
+            }
+        })
+        family.addView(accountActionRow(
+            "Lepaskan Keluarga",
+            "Pengelolaan keluarga tersedia setelah fitur undangan dibuat",
+            "SEGERA",
+            destructive = true
+        ) { showFeaturePlaceholder(
+            "Lepaskan Keluarga",
+            "Fitur ini belum aktif karena sistem anggota keluarga masih disiapkan."
+        ) })
+        body.addView(family)
+
+        body.addView(accountSectionTitle("PERANGKAT ANAK"))
+        val devices = accountCard()
+        if (childNames.isEmpty()) {
+            devices.addView(TextView(this).apply {
+                text = "Belum ada perangkat anak yang terhubung."
+                textSize = 12f
+                setTextColor(Color.rgb(105, 128, 112))
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+            })
+        } else {
+            childNames.forEach { (code, name) ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    background = GradientDrawable().apply {
+                        setColor(Color.WHITE)
+                        cornerRadius = dp(15).toFloat()
+                        setStroke(dp(1), Color.rgb(222, 237, 226))
+                    }
+                    isClickable = true
+                    isFocusable = true
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(8) }
+                }
+                row.addView(createMenuIconView(getChildAvatarResource(code)).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { rightMargin = dp(10) }
+                })
+                val detail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                detail.addView(TextView(this).apply {
+                    text = name
+                    textSize = 13f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(Color.rgb(34, 75, 49))
+                })
+                val presence = childPresence(code)
+                detail.addView(TextView(this).apply {
+                    text = presence.first
+                    textSize = 10f
+                    setTextColor(if (presence.second) Color.rgb(26, 133, 80) else Color.rgb(118, 130, 121))
+                    setPadding(0, dp(3), 0, 0)
+                })
+                row.addView(detail, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(TextView(this).apply {
+                    text = "KELOLA  ›"
+                    textSize = 9f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(Color.rgb(31, 116, 70))
+                })
+                row.setOnClickListener { renderAccountChildDeviceDetail(code) }
+                devices.addView(row)
+            }
+        }
+        body.addView(devices)
+        body.addView(TextView(this).apply {
+            text = "SantetHP • lim45ekawan"
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(130, 151, 137))
+            setPadding(0, dp(7), 0, dp(10))
+        })
+    }
+
+    private fun renderAccountChildDeviceDetail(code: String) {
+        val page = accountSettingsOverlay ?: return
+        val name = childNames[code] ?: "Perangkat Anak"
+        accountSettingsDetailCode = code
+        page.removeAllViews()
+        page.addView(accountPageHeader("Detail Perangkat") { renderAccountSettingsHome() })
+        val scroll = ScrollView(this).apply { clipToPadding = false }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        scroll.addView(body)
+        page.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        val profile = accountCard()
+        profile.addView(ImageView(this).apply {
+            setImageResource(getChildAvatarResource(code))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(100), dp(100)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(8)
+            }
+        })
+        profile.addView(TextView(this).apply {
+            text = name
+            textSize = 18f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.rgb(22, 83, 51))
+            gravity = Gravity.CENTER
+        })
+        profile.addView(TextView(this).apply {
+            text = childPresence(code).first + "\\n" + childLastSeen(code)
+            textSize = 10.5f
+            setTextColor(Color.rgb(108, 129, 115))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, 0)
+        })
+        body.addView(profile)
+
+        body.addView(accountSectionTitle("PENGELOLAAN PERANGKAT"))
+        val actions = accountCard()
+        actions.addView(accountActionRow("Ganti Nama", "Ubah nama tampilan perangkat anak", "UBAH") {
+            promptRenameChild(code)
+            page.postDelayed({
+                if (accountSettingsOverlay != null && accountSettingsDetailCode == code) {
+                    renderAccountChildDeviceDetail(code)
+                }
+            }, 400)
+        })
+        actions.addView(accountActionRow("Ganti Avatar", "Pilih salah satu dari enam avatar", "PILIH") {
+            showChildAvatarPicker(code)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        })
+        actions.addView(accountActionRow(
+            "Kunci Perangkat",
+            "Belum tersedia • nantinya hanya pemilik akun utama yang dapat mengakses perangkat ini",
+            "SEGERA"
+        ) { showFeaturePlaceholder(
+            "Kunci Perangkat",
+            "Fitur kunci perangkat belum aktif. Nantinya perangkat yang dikunci hanya dapat dilihat dan diakses oleh pemilik akun utama. Anggota keluarga yang diundang tidak dapat melihat perangkat tersebut."
+        ) }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        })
+        body.addView(actions)
+
+        body.addView(accountSectionTitle("TINDAKAN PERANGKAT"))
+        val danger = accountCard()
+        danger.addView(accountActionRow(
+            "Lepas Perangkat",
+            "Putuskan hubungan perangkat anak dari akun yang terhubung",
+            "LEPAS",
+            destructive = true
+        ) { promptRemoveChild(code) })
+        body.addView(danger)
+    }
+
+    private fun showFeaturePlaceholder(title: String, message: String) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(message)
+            .setPositiveButton("Mengerti", null).show()
+    }
+
+    private fun getChildAvatarResource(code: String): Int {
+        val ids = intArrayOf(
+            R.drawable.account_avatar1, R.drawable.account_avatar2,
+            R.drawable.account_avatar3, R.drawable.account_avatar4,
+            R.drawable.account_avatar5, R.drawable.account_avatar6
+        )
+        val raw = getSharedPreferences("parent_audio", MODE_PRIVATE)
+            .getString("parent_child_avatars", null)
+        val index = try { JSONObject(raw ?: "{}").optInt(code, 0) } catch (_: Exception) { 0 }
+        return ids[index.coerceIn(0, ids.lastIndex)]
+    }
+
+    private fun saveChildAvatar(code: String, index: Int) {
+        val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        val json = try { JSONObject(prefs.getString("parent_child_avatars", null) ?: "{}") }
+            catch (_: Exception) { JSONObject() }
+        json.put(code, index.coerceIn(0, 5))
+        prefs.edit().putString("parent_child_avatars", json.toString()).apply()
+        lastRenderedChildrenSignature = null
+        renderChildrenList()
+        updateSelectedChildButton()
+        renderAccountChildDeviceDetail(code)
+    }
+
+    private fun showChildAvatarPicker(code: String) {
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(4))
+        }
+        val ids = intArrayOf(
+            R.drawable.account_avatar1, R.drawable.account_avatar2,
+            R.drawable.account_avatar3, R.drawable.account_avatar4,
+            R.drawable.account_avatar5, R.drawable.account_avatar6
+        )
+        for (r in 0 until 2) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            for (c in 0 until 3) {
+                val index = r * 3 + c
+                row.addView(ImageView(this).apply {
+                    setImageResource(ids[index])
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setPadding(dp(5), dp(5), dp(5), dp(5))
+                    background = GradientDrawable().apply {
+                        setColor(if (getChildAvatarResource(code) == ids[index]) Color.rgb(221, 244, 229) else Color.WHITE)
+                        cornerRadius = dp(16).toFloat()
+                        setStroke(dp(1), Color.rgb(193, 222, 202))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(dp(78), dp(78)).apply {
+                        setMargins(dp(5), dp(5), dp(5), dp(5))
+                    }
+                    contentDescription = "Avatar " + (index + 1)
+                    setOnClickListener { saveChildAvatar(code, index) }
+                })
+            }
+            grid.addView(row)
+        }
+        AlertDialog.Builder(this).setTitle("Pilih Avatar Anak").setView(grid)
+            .setNegativeButton("Tutup", null).show()
+    }
+
+    private fun chooseParentAccountAvatar() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(intent, PARENT_ACCOUNT_AVATAR_PICKER)
+    }
+
+    private fun loadParentProfilePhoto(image: ImageView) {
+        val saved = getSharedPreferences("parent_audio", MODE_PRIVATE)
+            .getString("parent_account_avatar_uri", null)
+        if (!saved.isNullOrBlank()) {
+            try { image.setImageURI(Uri.parse(saved)); return } catch (_: Exception) { }
+        }
+        val url = auth.currentUser?.photoUrl?.toString()
+        if (url.isNullOrBlank()) {
+            image.setImageResource(R.drawable.account_avatar6)
+            return
+        }
+        image.setImageResource(R.drawable.account_avatar6)
+        image.tag = url
+        Thread {
+            try {
+                val connection = URL(url).openConnection() as HttpURLConnection
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+                val bitmap = connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                connection.disconnect()
+                if (bitmap != null) runOnUiThread {
+                    if (image.tag == url && accountSettingsOverlay != null) image.setImageBitmap(bitmap)
+                }
+            } catch (_: Exception) { }
+        }.start()
     }
 
     private fun enterChildMode() {
