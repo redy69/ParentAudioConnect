@@ -169,7 +169,7 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
             return
         }
 
-        if (command in setOf("CAMERA_START", "CAMERA_SWITCH", "CAMERA_STOP", "CAMERA_RESOLUTION", "CAMERA_AUDIO_START", "CAMERA_AUDIO_STOP") &&
+        if (command in setOf("CAMERA_START", "CAMERA_SWITCH", "CAMERA_STOP", "CAMERA_RESOLUTION", "CAMERA_AUDIO_START", "CAMERA_AUDIO_STOP", "CAMERA_AUDIO_MIC_START", "CAMERA_AUDIO_MIC_STOP", "CAMERA_AUDIO_INTERNAL_START", "CAMERA_AUDIO_INTERNAL_STOP", "CAMERA_TORCH_ON", "CAMERA_TORCH_OFF") &&
             isChild && isArmed && !code.isNullOrBlank() && code == savedCode
         ) {
             try {
@@ -179,6 +179,12 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
                     action = when (command) {
                         "CAMERA_AUDIO_START" -> RemoteCameraService.ACTION_START_CAMERA_AUDIO
                         "CAMERA_AUDIO_STOP" -> RemoteCameraService.ACTION_STOP_CAMERA_AUDIO
+                        "CAMERA_AUDIO_MIC_START" -> RemoteCameraService.ACTION_CAMERA_MIC_ON
+                        "CAMERA_AUDIO_MIC_STOP" -> RemoteCameraService.ACTION_CAMERA_MIC_OFF
+                        "CAMERA_AUDIO_INTERNAL_START" -> RemoteCameraService.ACTION_CAMERA_INTERNAL_ON
+                        "CAMERA_AUDIO_INTERNAL_STOP" -> RemoteCameraService.ACTION_CAMERA_INTERNAL_OFF
+                        "CAMERA_TORCH_ON" -> RemoteCameraService.ACTION_CAMERA_TORCH_ON
+                        "CAMERA_TORCH_OFF" -> RemoteCameraService.ACTION_CAMERA_TORCH_OFF
                         "CAMERA_SWITCH" -> RemoteCameraService.ACTION_SWITCH_CAMERA
                         "CAMERA_STOP" -> RemoteCameraService.ACTION_STOP_CAMERA
                         "CAMERA_RESOLUTION" -> RemoteCameraService.ACTION_SET_RESOLUTION
