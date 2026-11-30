@@ -378,15 +378,18 @@ class RemoteCameraService : Service() {
                     highPassFilter = true,
                     typingNoiseDetection = false
                 )
-                val audioEnabled = if (hasCameraAudioConsent()) {
-                    try { activeRoom.localParticipant.setMicrophoneEnabled(true) } catch (_: Exception) { false }
-                } else {
-                    try { activeRoom.localParticipant.setMicrophoneEnabled(false) } catch (_: Exception) { }
-                    false
-                }
+                val audioEnabled = if (hasCameraAudioConsent() && mediaProjection != null) {
+                    try {
+                        startCameraAudio()
+                        true
+                    } catch (error: Exception) {
+                        updateNotification("Kamera aktif • audio internal gagal: ${error.localizedMessage ?: "izin audio"}")
+                        false
+                    }
+                } else false
                 updateNotification(
-                    if (audioEnabled) "KAMERA + SUARA AKTIF • suara lingkungan dikirim ke orang tua"
-                    else "KAMERA AKTIF • suara lingkungan tidak diizinkan"
+                    if (audioEnabled) "KAMERA + AUDIO INTERNAL AKTIF • suara HP dikirim ke orang tua"
+                    else "KAMERA AKTIF • audio internal belum diizinkan"
                 )
                 delay(MAX_CAMERA_SESSION_MS)
                 stopCamera("Sesi kamera berakhir otomatis setelah 10 menit")
@@ -395,6 +398,86 @@ class RemoteCameraService : Service() {
             } catch (error: Exception) {
                 updateNotification("Kamera gagal aktif: ${error.localizedMessage ?: "kesalahan"}")
             }
+        }
+    }
+
+    private suspend fun startCameraAudio() {
+        val projection = mediaProjection ?: throw IllegalStateException("Izin audio internal belum aktif")
+        val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        val code = prefs.getString("pair_code", null)
+            ?: throw IllegalStateException("Kode pasangan tidak ditemukan")
+        val user = FirebaseAuth.getInstance().currentUser
+            ?: throw IllegalStateException("Sesi Firebase anak tidak tersedia")
+        val idToken = user.getIdToken(false).await().token
+            ?: throw IllegalStateException("Token Firebase kosong")
+        val response = withContext(Dispatchers.IO) {
+            requestCameraAudioToken(idToken, code, activeServerId)
+        }
+        if (response.optString("role") != "child") {
+            throw IllegalStateException("Server menolak jalur audio kamera")
+        }
+        val connection = LiveCameraFailover.connectWithServer(
+            response = response,
+            createRoom = { LiveKit.create(applicationContext) },
+            prepareRoom = { candidateRoom -> cameraAudioRoom = candidateRoom }
+        )
+        val activeAudioRoom = connection.room
+        cameraAudioRoom = activeAudioRoom
+        activeAudioRoom.audioTrackCaptureDefaults = LocalAudioTrackOptions(
+            noiseSuppression = false,
+            echoCancellation = false,
+            autoGainControl = false,
+            highPassFilter = false,
+            typingNoiseDetection = false
+        )
+        activeAudioRoom.localParticipant.setMicrophoneEnabled(true)
+        val audioTrack = activeAudioRoom.localParticipant
+            .getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+            ?: throw IllegalStateException("Track audio kamera tidak tersedia")
+        val capturer = ScreenAudioCapturer(projection)
+        cameraAudioCapturer = capturer
+        audioTrack.setAudioBufferCallback(capturer)
+    }
+
+    private fun stopCameraAudio() {
+        val capturer = cameraAudioCapturer
+        cameraAudioCapturer = null
+        try {
+            cameraAudioRoom?.localParticipant?.let { participant ->
+                val track = participant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+                track?.setAudioBufferCallback(null)
+            }
+        } catch (_: Exception) { }
+        try { capturer?.releaseAudioResources() } catch (_: Exception) { }
+        val oldRoom = cameraAudioRoom
+        cameraAudioRoom = null
+        if (oldRoom != null) scope.launch {
+            try { oldRoom.localParticipant.setMicrophoneEnabled(false) } catch (_: Exception) { }
+            try { oldRoom.disconnect() } catch (_: Exception) { }
+            try { oldRoom.release() } catch (_: Exception) { }
+        }
+    }
+
+    private fun requestCameraAudioToken(idToken: String, code: String, serverId: String?): JSONObject {
+        val connection = URL(CAMERA_AUDIO_URL).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15000
+            connection.readTimeout = 15000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use {
+                it.write(JSONObject().put("idToken", idToken).put("code", code)
+                    .put("preferredServerId", serverId ?: "")
+                    .toString().toByteArray(Charsets.UTF_8))
+            }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val response = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "{}")
+            if (status !in 200..299) throw IllegalStateException(response.optString("error", "Server menolak audio kamera"))
+            return response
+        } finally {
+            connection.disconnect()
         }
     }
 
