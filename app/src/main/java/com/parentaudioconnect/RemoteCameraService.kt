@@ -7,15 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CaptureRequest
-import android.util.Log
 import android.os.Build
 import android.os.IBinder
-import androidx.camera.core.Camera
-import androidx.camera.camera2.interop.Camera2CameraControl
-import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.core.app.NotificationCompat
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
@@ -30,10 +23,6 @@ import io.livekit.android.room.track.VideoPreset169
 import io.livekit.android.room.track.VideoPreset43
 import io.livekit.android.room.track.VideoEncoding
 import io.livekit.android.room.track.Track
-import io.livekit.android.room.track.video.NoDropVideoProcessor
-import livekit.org.webrtc.VideoFrame
-import livekit.org.webrtc.VideoSink
-import livekit.org.webrtc.getCameraX
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,9 +30,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -81,7 +67,6 @@ class RemoteCameraService : Service() {
     private var room: Room? = null
     private var cameraTrack: LocalVideoTrack? = null
     private var cameraStopJob: Job? = null
-    private var cameraSettingsJob: Job? = null
     private var roomEventsJob: Job? = null
     private var reconnectJob: Job? = null
     private var pendingCameraRequestId: String? = null
@@ -111,7 +96,7 @@ class RemoteCameraService : Service() {
                         val oldRoom = room
                         room = null
                         cameraTrack = null
-                        stopCameraSettings()
+
                         roomEventsJob?.cancel()
                         roomEventsJob = null
                         scope.launch {
@@ -254,7 +239,7 @@ class RemoteCameraService : Service() {
                             ) {
                                 room = null
                                 cameraTrack = null
-                                stopCameraSettings()
+
                                 updateNotification("Koneksi kamera terputus • mencoba menyambungkan kembali…")
                                 // The retry loop waits for this connection attempt to finish.
                                 scheduleCameraReconnect()
@@ -326,21 +311,20 @@ class RemoteCameraService : Service() {
 
                 val track = participant.createVideoTrack(
                     options = captureOptions,
-                    videoProcessor = NaturalCameraVideoProcessor()
                 )
                 cameraTrack = track
                 try {
                     track.startCapture()
                     // Observe LiveKit's existing CameraX session and reapply supported
                     // hardware processing/exposure after every camera switch.
-                    observeCameraSessions(track)
+
                     val published = participant.publishVideoTrack(track)
                     if (!published) {
                         throw IllegalStateException("LiveKit gagal menerbitkan kamera")
                     }
                 } catch (error: Exception) {
                     cameraTrack = null
-                    stopCameraSettings()
+
                     runCatching { participant.unpublishTrack(track) }
                     runCatching { track.dispose() }
                     throw error
@@ -375,168 +359,6 @@ class RemoteCameraService : Service() {
         }
     }
 
-    /** Follows LiveKit's CameraX session and applies supported sensor noise reduction. */
-    private fun observeCameraSessions(track: LocalVideoTrack) {
-        cameraSettingsJob?.cancel()
-        val cameraFlow = track.capturer.getCameraX() ?: return
-        cameraSettingsJob = scope.launch {
-            cameraFlow.filterNotNull().distinctUntilChanged().collectLatest { camera ->
-                try {
-                    applyCameraHardwareQualityModes(camera)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    Log.w("SantetHPCamera", "Camera quality settings could not be maintained", error)
-                }
-            }
-        }
-    }
-
-    private fun stopCameraSettings() {
-        cameraSettingsJob?.cancel()
-        cameraSettingsJob = null
-    }
-
-    /**
-     * Applies capability-aware camera tuning while keeping sensor auto exposure enabled.
-     * The observed comparison is substantially underexposed, so request up to +2 EV,
-     * clamped to the camera's advertised compensation range. The torch is never enabled.
-     */
-    private suspend fun applyCameraHardwareQualityModes(camera: Camera) {
-        // Exposure is independent of optional Camera2 noise-reduction support.
-        try {
-            val exposure = camera.cameraInfo.exposureState
-            val range = exposure.exposureCompensationRange
-            val step = exposure.exposureCompensationStep
-            if (exposure.isExposureCompensationSupported && range.upper > 0 && step.toDouble() > 0.0) {
-                // Request up to +2.0 EV (subject to the physical camera's range and step).
-                // AE stays ON: the sensor/ISP still chooses shutter and ISO automatically.
-                val requestedIndex = kotlin.math.round(2.0 / step.toDouble()).toInt()
-                    .coerceIn(range.lower, range.upper)
-                if (requestedIndex > 0 && exposure.exposureCompensationIndex != requestedIndex) {
-                    camera.cameraControl.setExposureCompensationIndex(requestedIndex)
-                        .get(5, java.util.concurrent.TimeUnit.SECONDS)
-                }
-                Log.i(
-                    "SantetHPCamera",
-                    "Exposure request: targetEV=+2.0, requestedIndex=$requestedIndex, " +
-                        "reportedIndex=" + exposure.exposureCompensationIndex +
-                        ", stepEV=" + step.toDouble() + ", range=" + range
-                )
-            } else {
-                Log.i("SantetHPCamera", "Exposure compensation is not supported; keeping device auto exposure")
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            Log.w("SantetHPCamera", "Could not apply mild exposure compensation", error)
-        }
-
-        // Tune the existing LiveKit-owned CameraX session through Camera2 interop.
-        // Every value is checked against this physical camera's advertised capabilities.
-        try {
-            val info = Camera2CameraInfo.from(camera.cameraInfo)
-            val afModes = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
-            val aeModes = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES)
-            val awbModes = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
-            val antibandingModes = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)
-            val oisModes = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
-            val eisModes = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
-            val noiseModes = info.getCameraCharacteristic(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
-            val edgeModes = info.getCameraCharacteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
-            val fpsRanges = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-            val aeLockAvailable = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
-
-            // Prefer a 30 fps ceiling, while allowing the camera to drop toward 15 fps
-            // in dim scenes when that range is advertised by the sensor.
-            val selectedFpsRange = fpsRanges
-                ?.filter { it.upper <= 30 && it.lower <= it.upper }
-                ?.maxWithOrNull(compareBy<android.util.Range<Int>> { it.upper }.thenBy { -it.lower })
-
-            val continuousAf = when {
-                afModes?.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO) == true ->
-                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
-                afModes?.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true ->
-                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                afModes?.contains(CaptureRequest.CONTROL_AF_MODE_AUTO) == true ->
-                    CaptureRequest.CONTROL_AF_MODE_AUTO
-                else -> null
-            }
-
-            // Compute selected modes outside the builder so diagnostics can report them.
-            val useOis = oisModes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
-            val useEis = !useOis &&
-                eisModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
-            val noiseMode = when {
-                noiseModes?.contains(CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY) == true ->
-                    CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
-                noiseModes?.contains(CaptureRequest.NOISE_REDUCTION_MODE_FAST) == true ->
-                    CaptureRequest.NOISE_REDUCTION_MODE_FAST
-                else -> null
-            }
-            val edgeMode = when {
-                edgeModes?.contains(CaptureRequest.EDGE_MODE_HIGH_QUALITY) == true ->
-                    CaptureRequest.EDGE_MODE_HIGH_QUALITY
-                edgeModes?.contains(CaptureRequest.EDGE_MODE_FAST) == true ->
-                    CaptureRequest.EDGE_MODE_FAST
-                else -> null
-            }
-
-            val options = CaptureRequestOptions.Builder().apply {
-                if (continuousAf != null) {
-                    setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, continuousAf)
-                }
-                if (aeModes?.contains(CaptureRequest.CONTROL_AE_MODE_ON) == true) {
-                    setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                }
-                // Explicitly leave auto exposure unlocked so it can react to scene changes.
-                if (aeLockAvailable) {
-                    setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, false)
-                }
-                if (awbModes?.contains(CaptureRequest.CONTROL_AWB_MODE_AUTO) == true) {
-                    setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-                }
-                if (antibandingModes?.contains(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO) == true) {
-                    setCaptureRequestOption(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO)
-                }
-                if (selectedFpsRange != null) {
-                    setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selectedFpsRange)
-                }
-
-                // Match AirDroid's mutually-exclusive stabilization policy:
-                // optical stabilization takes priority; use EIS only when OIS is absent.
-                if (useOis) {
-                    setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
-                    setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-                } else if (useEis) {
-                    setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
-                    setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
-                }
-
-                // Prefer the camera's higher-quality ISP modes when supported.
-                if (noiseMode != null) {
-                    setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, noiseMode)
-                }
-                if (edgeMode != null) {
-                    setCaptureRequestOption(CaptureRequest.EDGE_MODE, edgeMode)
-                }
-            }.build()
-
-            Camera2CameraControl.from(camera.cameraControl)
-                .addCaptureRequestOptions(options)
-                .get(5, java.util.concurrent.TimeUnit.SECONDS)
-
-            Log.i(
-                "SantetHPCamera",
-                "Applied camera modes: AF=$continuousAf, AE=auto, AWB=auto, FPS=$selectedFpsRange, " +
-                    "OIS=$useOis, EIS=$useEis, NR=$noiseMode, EDGE=$edgeMode, captureFormat=LiveKit"
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            Log.w("SantetHPCamera", "Could not apply supported Camera2 focus/quality modes", error)
-        }
-    }
     private fun cameraPreset(resolution: String): VideoPreset43 = when (resolution) {
         "240" -> VideoPreset43.H240
         "360" -> VideoPreset43.H360
@@ -557,7 +379,7 @@ class RemoteCameraService : Service() {
             }
             val participant = activeRoom.localParticipant
             updateNotification("Mengubah kamera ke " + resolution + "p…")
-            stopCameraSettings()
+
             cameraTrack = null
             try { participant.unpublishTrack(oldTrack) } catch (_: Exception) { }
             try { oldTrack.dispose() } catch (_: Exception) { }
@@ -569,15 +391,15 @@ class RemoteCameraService : Service() {
                 )
                 participant.videoTrackCaptureDefaults = captureOptions
                 participant.videoTrackPublishDefaults = participant.videoTrackPublishDefaults.copy(videoEncoding = preset.encoding)
-                val newTrack = participant.createVideoTrack(options = captureOptions, videoProcessor = NaturalCameraVideoProcessor())
+                val newTrack = participant.createVideoTrack(options = captureOptions)
                 try {
                     newTrack.startCapture()
-                    observeCameraSessions(newTrack)
+
                     if (!participant.publishVideoTrack(newTrack)) throw IllegalStateException("LiveKit gagal menerbitkan kamera pada resolusi baru")
                     cameraTrack = newTrack
                     updateNotification("KAMERA AKTIF • resolusi " + resolution + "p")
                 } catch (error: Exception) {
-                    stopCameraSettings()
+
                     try { participant.unpublishTrack(newTrack) } catch (_: Exception) { }
                     try { newTrack.dispose() } catch (_: Exception) { }
                     throw error
@@ -607,7 +429,7 @@ class RemoteCameraService : Service() {
     }
 
     private fun stopCamera(message: String) {
-        stopCameraSettings()
+
         cameraStopJob?.cancel()
         cameraStopJob = null
         scope.launch {
@@ -633,7 +455,7 @@ class RemoteCameraService : Service() {
         pendingCameraRequestId = null
         cameraStopJob?.cancel()
         cameraStopJob = null
-        stopCameraSettings()
+
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
             .putBoolean("remote_camera_armed", false).apply()
         scope.launch {
@@ -728,7 +550,7 @@ class RemoteCameraService : Service() {
 
     override fun onDestroy() {
         cameraStopJob?.cancel()
-        stopCameraSettings()
+
         reconnectJob?.cancel()
         roomEventsJob?.cancel()
         scope.cancel()
@@ -748,22 +570,6 @@ class RemoteCameraService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 }
 
-/**
- * Keeps the camera manufacturer's native ISP image untouched.
- * The sensor pipeline handles exposure, white balance, denoising and colour;
- * this processor only forwards frames into the existing LiveKit track.
- */
-private class NaturalCameraVideoProcessor : NoDropVideoProcessor() {
-    @Volatile private var outputSink: VideoSink? = null
-
-    override fun onCapturerStarted(success: Boolean) = Unit
-    override fun onCapturerStopped() = Unit
-    override fun setSink(sink: VideoSink?) { outputSink = sink }
-
-    override fun onFrameCaptured(frame: VideoFrame) {
-        outputSink?.onFrame(frame)
-    }
-}
 private suspend fun <T> Task<T>.await(): T =
     suspendCancellableCoroutine { continuation ->
         addOnCompleteListener { task ->
