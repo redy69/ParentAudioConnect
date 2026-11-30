@@ -209,7 +209,7 @@ class RemoteCameraService : Service() {
 
     private fun startCameraForeground(withProjection: Boolean = false) {
         val notification = notification("Siaga kamera aktif • kamera belum menyala")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val cameraType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             val audioConsent = getSharedPreferences("parent_audio", MODE_PRIVATE)
                 .getBoolean("remote_camera_audio_consent", false)
@@ -220,8 +220,6 @@ class RemoteCameraService : Service() {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             } else cameraType
             startForeground(NOTIFICATION_ID, notification, serviceTypes)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
