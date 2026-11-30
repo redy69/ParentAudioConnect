@@ -110,7 +110,7 @@ class CameraViewerActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(Color.WHITE)
             setPadding(dp(12), dp(12), dp(12), dp(12))
             visibility = View.GONE
         }
@@ -167,10 +167,6 @@ class CameraViewerActivity : Activity() {
                 sendCameraCommand(if (flashEnabled) "camera_torch_on" else "camera_torch_off", facing, closeAfter = false)
             }
         }
-        videoFrame.addView(flashButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(10)
-            marginEnd = dp(10)
-        })
         updateFlashControl()
         val resolutionSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@CameraViewerActivity, android.R.layout.simple_spinner_item, arrayOf("240p", "360p", "480p", "540p", "720p")).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
@@ -186,28 +182,49 @@ class CameraViewerActivity : Activity() {
                 }
             }
         }
-        val cameraInfoRow = LinearLayout(this).apply {
+        val cameraHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(3), dp(4), dp(3))
-            val cameraCredit = TextView(this@CameraViewerActivity).apply {
-                text = "Camera by: lim45ekawan"
-                setTextColor(Color.rgb(57, 201, 138))
+            setPadding(dp(8), dp(2), dp(8), dp(7))
+            val liveLabel = TextView(this@CameraViewerActivity).apply {
+                text = "● LIVE"
+                setTextColor(Color.rgb(20, 145, 83))
                 textSize = 11f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 includeFontPadding = false
+            }
+            val cameraCredit = TextView(this@CameraViewerActivity).apply {
+                text = "Camera by: lim45ekawan"
+                setTextColor(Color.rgb(57, 125, 91))
+                textSize = 11f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                includeFontPadding = false
+                gravity = Gravity.END
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
+            addView(liveLabel)
             addView(cameraCredit)
+        }
+        val cameraInfoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(5), dp(4), dp(1))
+            addView(flashButton, LinearLayout.LayoutParams(dp(44), dp(40)))
+            addView(View(this@CameraViewerActivity), LinearLayout.LayoutParams(0, dp(1), 1f))
             addView(resolutionSpinner, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)))
         }
         val cameraBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = GradientDrawable().apply { setColor(Color.rgb(12, 22, 18)); cornerRadius = dp(17).toFloat(); setStroke(dp(1), Color.rgb(45, 119, 87)) }
+            setPadding(dp(8), dp(8), dp(8), dp(7))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(235, 248, 239))
+                cornerRadius = dp(17).toFloat()
+                setStroke(dp(1), Color.rgb(194, 225, 204))
+            }
             elevation = dp(2).toFloat()
+            addView(cameraHeaderRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30)))
             addView(videoFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(cameraInfoRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
+            addView(cameraInfoRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)))
         }
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -250,9 +267,7 @@ class CameraViewerActivity : Activity() {
         controls.addView(microphoneAudioButton, LinearLayout.LayoutParams(controlParams).apply { marginStart = dp(2); marginEnd = dp(2) })
         controls.addView(internalAudioButton, LinearLayout.LayoutParams(controlParams).apply { marginStart = dp(2); marginEnd = dp(2) })
         controls.addView(stop, LinearLayout.LayoutParams(controlParams).apply { marginStart = dp(3) })
-        root.addView(status, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(10) })
+        // Status card removed from the visible Live Camera layout.
         // Match AirDroid's visible portrait video window at 2:3 (width:height).
         // Keep the 4:3 camera framing consistent across the selectable presets.
         val previewWidthPx = resources.displayMetrics.widthPixels - dp(24)
@@ -275,7 +290,7 @@ class CameraViewerActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
         val host = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(7, 17, 13))
+            setBackgroundColor(Color.WHITE)
             addView(root, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -285,11 +300,15 @@ class CameraViewerActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(28), dp(28), dp(28), dp(28))
-            setBackgroundColor(Color.rgb(7, 17, 13))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(3, 28, 19), Color.rgb(0, 12, 9), Color.rgb(4, 40, 25))
+            )
         }
         connectionSpinner = ProgressBar(this).apply {
             isIndeterminate = true
-            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.rgb(69, 205, 145))
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.rgb(69, 235, 145))
+            visibility = View.GONE
         }
         connectionMessage = TextView(this).apply {
             text = "Menyiapkan koneksi kamera anak…"
@@ -312,7 +331,7 @@ class CameraViewerActivity : Activity() {
             background = cameraControlBackground(Color.rgb(100, 100, 100))
             setOnClickListener { cancelCameraConnection() }
         }
-        connectionOverlay.addView(connectionSpinner, LinearLayout.LayoutParams(dp(54), dp(54)))
+        connectionOverlay.addView(CameraRadarView(this), LinearLayout.LayoutParams(dp(220), dp(220)))
         connectionOverlay.addView(connectionMessage, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
@@ -343,6 +362,25 @@ class CameraViewerActivity : Activity() {
         }
         backupPauseHandler.removeCallbacks(connectionTimeout)
         backupPauseHandler.postDelayed(connectionTimeout, 40_000L)
+    }
+
+    private fun showCameraConnectedSuccess() {
+        if (isFinishing || isDestroyed) return
+        videoReceived = true
+        backupPauseHandler.removeCallbacks(connectionTimeout)
+        connectionSpinner.visibility = View.GONE
+        connectionMessage.text = "✓  Koneksi Berhasil!\\nMenampilkan video dari HP anak…"
+        connectionMessage.setTextColor(Color.rgb(125, 255, 174))
+        if (connectionOverlay.childCount >= 4) {
+            connectionOverlay.getChildAt(2).visibility = View.GONE
+            connectionOverlay.getChildAt(3).visibility = View.GONE
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                connectionOverlay.visibility = View.GONE
+                cameraContent.visibility = View.VISIBLE
+            }
+        }, 850L)
     }
 
     private fun showCameraContent() {
@@ -446,7 +484,7 @@ class CameraViewerActivity : Activity() {
                                             is VideoTrack -> runOnUiThread {
                                                 subscribedTrack.addRenderer(renderer)
                                                 status.text = "KAMERA ANAK TERHUBUNG"
-                                                showCameraContent()
+                                                showCameraConnectedSuccess()
                                             }
                                             is RemoteAudioTrack -> runOnUiThread {
                                                 remoteAudioTracks.add(subscribedTrack)
@@ -842,6 +880,52 @@ class CameraViewerActivity : Activity() {
         backupPauseHandler.removeCallbacks(connectionTimeout)
         ParentDriveBackupMediaGate.resume(this, ParentDriveBackupMediaGate.REASON_CAMERA_LIVE)
         super.onDestroy()
+    }
+}
+
+/** Animated radar/lens artwork for the camera connection screen. */
+private class CameraRadarView(context: android.content.Context) : View(context) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val startedAt = android.os.SystemClock.uptimeMillis()
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = minOf(width, height) * 0.43f
+        val angle = ((android.os.SystemClock.uptimeMillis() - startedAt) % 2400L) / 2400f * 360f
+        paint.style = android.graphics.Paint.Style.STROKE
+        for (i in 1..4) {
+            paint.strokeWidth = if (i == 4) 2.2f else 1.3f
+            paint.color = Color.argb(if (i == 4) 190 else 95, 30, 230, 130)
+            canvas.drawCircle(cx, cy, r * i / 4f, paint)
+        }
+        paint.shader = android.graphics.SweepGradient(cx, cy,
+            intArrayOf(Color.TRANSPARENT, Color.rgb(0, 255, 120), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.78f, 1f))
+        paint.style = android.graphics.Paint.Style.FILL
+        canvas.save()
+        canvas.rotate(angle, cx, cy)
+        val sector = android.graphics.Path().apply {
+            moveTo(cx, cy)
+            arcTo(cx-r, cy-r, cx+r, cy+r, -38f, 76f)
+            close()
+        }
+        canvas.drawPath(sector, paint)
+        canvas.restore()
+        paint.shader = null
+        paint.color = Color.rgb(0, 235, 112)
+        canvas.drawCircle(cx, cy, r * 0.34f, paint)
+        paint.color = Color.rgb(3, 35, 24)
+        canvas.drawCircle(cx, cy, r * 0.29f, paint)
+        paint.color = Color.rgb(25, 190, 224)
+        canvas.drawCircle(cx, cy, r * 0.12f, paint)
+        paint.color = Color.WHITE
+        canvas.drawCircle(cx, cy, r * 0.045f, paint)
+        val a = Math.toRadians(angle.toDouble())
+        paint.color = Color.rgb(70, 255, 178)
+        canvas.drawCircle(cx + kotlin.math.cos(a).toFloat()*r*0.91f,
+            cy + kotlin.math.sin(a).toFloat()*r*0.91f, 5f*resources.displayMetrics.density, paint)
+        postInvalidateDelayed(32L)
     }
 }
 
