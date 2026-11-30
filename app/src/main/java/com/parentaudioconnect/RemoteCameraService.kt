@@ -15,7 +15,10 @@ import android.media.projection.MediaProjectionManager
 import androidx.core.app.NotificationCompat
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
+import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.audio.ScreenAudioCapturer
 import io.livekit.android.room.Room
 import io.livekit.android.events.collect
@@ -267,7 +270,16 @@ class RemoteCameraService : Service() {
             }
             val liveKitConnection = LiveKitFailover.connectWithServer(
                 response = response,
-                createRoom = { LiveKit.create(applicationContext) },
+                createRoom = {
+                    LiveKit.create(
+                        appContext = applicationContext,
+                        overrides = LiveKitOverrides(
+                            // This publisher-only room must not request audio focus:
+                            // doing so can pause YouTube or other media on the child phone.
+                            audioOptions = AudioOptions(audioHandler = NoAudioHandler())
+                        )
+                    )
+                },
                 prepareRoom = { candidateRoom ->
                     // Track the in-flight candidate so a handshake-time disconnect is visible.
                     room = candidateRoom
@@ -419,7 +431,16 @@ class RemoteCameraService : Service() {
         }
         val connection = LiveKitFailover.connectWithServer(
             response = response,
-            createRoom = { LiveKit.create(applicationContext) },
+            createRoom = {
+                    LiveKit.create(
+                        appContext = applicationContext,
+                        overrides = LiveKitOverrides(
+                            // This publisher-only room must not request audio focus:
+                            // doing so can pause YouTube or other media on the child phone.
+                            audioOptions = AudioOptions(audioHandler = NoAudioHandler())
+                        )
+                    )
+                },
             prepareRoom = { candidateRoom -> cameraAudioRoom = candidateRoom }
         )
         val activeAudioRoom = connection.room
@@ -436,6 +457,9 @@ class RemoteCameraService : Service() {
             .getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
             ?: throw IllegalStateException("Track audio kamera tidak tersedia")
         val capturer = ScreenAudioCapturer(projection)
+        // Keep captured playback below the microphone level so nearby sounds remain audible.
+        // The SDK mixer adds this buffer to the live microphone track.
+        capturer.gain = 0.2f
         cameraAudioCapturer = capturer
         audioTrack.setAudioBufferCallback(capturer)
     }
