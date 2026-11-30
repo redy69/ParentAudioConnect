@@ -1,0 +1,1 @@
+Build-only trigger for a signed comparison APK based on the v1.0.718 source commit. No application source changes.
