@@ -169,7 +169,7 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
             return
         }
 
-        if (command in setOf("CAMERA_START", "CAMERA_SWITCH", "CAMERA_STOP") &&
+        if (command in setOf("CAMERA_START", "CAMERA_SWITCH", "CAMERA_STOP", "CAMERA_RESOLUTION") &&
             isChild && isArmed && !code.isNullOrBlank() && code == savedCode
         ) {
             try {
@@ -179,11 +179,13 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
                     action = when (command) {
                         "CAMERA_SWITCH" -> RemoteCameraService.ACTION_SWITCH_CAMERA
                         "CAMERA_STOP" -> RemoteCameraService.ACTION_STOP_CAMERA
+                        "CAMERA_RESOLUTION" -> RemoteCameraService.ACTION_SET_RESOLUTION
                         else -> RemoteCameraService.ACTION_START_CAMERA
                     }
                     putExtra(RemoteCameraService.EXTRA_REQUEST_ID, message.data["requestId"])
                     putExtra(RemoteCameraService.EXTRA_SERVER_ID, message.data["serverId"])
                     putExtra("facing", message.data["facing"] ?: "back")
+                    putExtra("resolution", message.data["resolution"] ?: "720")
                 }
                 startService(cameraIntent)
                 Log.i(TAG, "Remote camera request delivered to armed service")
