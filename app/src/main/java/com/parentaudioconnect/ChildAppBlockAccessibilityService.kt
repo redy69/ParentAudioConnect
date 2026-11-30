@@ -16,7 +16,6 @@ class ChildAppBlockAccessibilityService : AccessibilityService() {
     @Volatile private var blockedUntilByPackage: Map<String, Long> = emptyMap()
     private var lastBlockedPackage: String? = null
     private var lastBlockedAt = 0L
-    private var lastReportedActivityPackage: String? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -37,7 +36,6 @@ class ChildAppBlockAccessibilityService : AccessibilityService() {
             pairingListener = null
             boundPairingCode = null
             blockedUntilByPackage = emptyMap()
-            lastReportedActivityPackage = null
             return
         }
         if (boundPairingCode == code && pairingListener != null) return
@@ -80,72 +78,6 @@ class ChildAppBlockAccessibilityService : AccessibilityService() {
 
         val packageName = event.packageName?.toString() ?: return
         if (packageName == this.packageName || packageName == "com.android.systemui") return
-
-        // Separate, explicit child consent: report only the foreground app identity,
-        // never window text, screenshots, keystrokes, or accessibility node contents.
-        val activityConsent = prefs.getBoolean("child_app_activity_consent", false)
-        val code = boundPairingCode
-        if (activityConsent && !code.isNullOrBlank() &&
-            packageName != lastReportedActivityPackage
-        ) {
-            lastReportedActivityPackage = packageName
-            val appName = try {
-                packageManager.getApplicationLabel(
-                    packageManager.getApplicationInfo(packageName, 0)
-                ).toString()
-            } catch (_: Exception) {
-                packageName
-            }
-            val pairingRef = FirebaseFirestore.getInstance()
-                .collection("pairings").document(code)
-            pairingRef.firestore.runTransaction { transaction ->
-                val pairing = transaction.get(pairingRef)
-                if (!pairing.exists() || pairing.getBoolean("appActivityConsent") != true) {
-                    return@runTransaction false
-                }
-
-                val previousHistory = (pairing.get("appActivityHistory") as? List<*>)
-                    .orEmpty()
-                    .mapNotNull { raw ->
-                        val item = raw as? Map<*, *> ?: return@mapNotNull null
-                        val oldPackage = item["packageName"] as? String
-                            ?: return@mapNotNull null
-                        val oldName = item["appName"] as? String
-                            ?: oldPackage
-                        val oldTime = item["lastOpenedAt"]
-                        linkedMapOf<String, Any>(
-                            "packageName" to oldPackage,
-                            "appName" to oldName
-                        ).apply {
-                            if (oldTime is com.google.firebase.Timestamp) {
-                                put("lastOpenedAt", oldTime)
-                            }
-                        }
-                    }
-                    .filterNot { it["packageName"] == packageName }
-
-                val newestEntry = linkedMapOf<String, Any>(
-                    "packageName" to packageName,
-                    "appName" to appName,
-                    "lastOpenedAt" to com.google.firebase.Timestamp.now()
-                )
-                val updatedHistory = (listOf(newestEntry) + previousHistory).take(10)
-
-                transaction.update(
-                    pairingRef,
-                    mapOf(
-                        "appActivityConsent" to true,
-                        "appActivityPackage" to packageName,
-                        "appActivityName" to appName,
-                        "appActivityAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
-                        "appActivityHistory" to updatedHistory
-                    )
-                )
-                true
-            }.addOnFailureListener {
-                android.util.Log.w("ChildAppActivity", "Unable to publish foreground app history", it)
-            }
-        }
 
         // App blocking remains independently controlled by its own child consent.
         if (!prefs.getBoolean("child_app_block_consent", false)) return

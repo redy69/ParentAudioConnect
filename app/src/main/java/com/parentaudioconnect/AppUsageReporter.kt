@@ -34,55 +34,73 @@ object AppUsageReporter {
 
         try {
             val auditEnabled = prefs.getBoolean("child_usage_audit_enabled", false)
-            val usageAccessGranted = auditEnabled && hasUsageAccess(context)
+            val activityEnabled = prefs.getBoolean("child_app_activity_consent", false)
+            val usageAccessGranted = (auditEnabled || activityEnabled) && hasUsageAccess(context)
             if (!usageAccessGranted) {
+                val unavailableUpdates = mutableMapOf<String, Any>(
+                    "appUsageEnabled" to auditEnabled,
+                    "appUsagePermissionGranted" to false,
+                    "appUsageSummary" to FieldValue.delete(),
+                    "appUsageAt" to FieldValue.serverTimestamp()
+                )
                 withContext(Dispatchers.IO) {
                     Tasks.await(
                         FirebaseFirestore.getInstance().collection("pairings").document(code)
-                            .update(
-                                mapOf(
-                                    "appUsageEnabled" to auditEnabled,
-                                    "appUsagePermissionGranted" to false,
-                                    "appUsageSummary" to FieldValue.delete(),
-                                    "appUsageAt" to FieldValue.serverTimestamp()
-                                )
-                            )
+                            .update(unavailableUpdates)
                     )
                 }
                 return
             }
+
             val now = System.currentTimeMillis()
             val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-            val usage = manager.queryUsageStats(
-                UsageStatsManager.INTERVAL_DAILY,
-                now - DAY_MS,
-                now
-            ).orEmpty()
+            val updates = mutableMapOf<String, Any>(
+                "appUsageEnabled" to auditEnabled,
+                "appUsagePermissionGranted" to auditEnabled,
+                "appUsageAt" to FieldValue.serverTimestamp()
+            )
 
-            var summary: List<Map<String, Any>> = usage
-                .asSequence()
-                .filter { it.totalTimeInForeground >= 60_000L }
-                .filter { it.packageName != context.packageName }
-                .groupBy { it.packageName }
-                .map { (packageName, records) ->
-                    val duration = records.sumOf { it.totalTimeInForeground }
-                    val appName = resolveAppName(context, packageName)
-                    mapOf<String, Any>(
-                        "packageName" to packageName,
-                        "appName" to appName,
-                        "foregroundMinutes" to (duration / 60_000L).toInt()
-                    )
+            if (auditEnabled) {
+                val usage = manager.queryUsageStats(
+                    UsageStatsManager.INTERVAL_DAILY,
+                    now - DAY_MS,
+                    now
+                ).orEmpty()
+
+                var summary: List<Map<String, Any>> = usage
+                    .asSequence()
+                    .filter { it.totalTimeInForeground >= 60_000L }
+                    .filter { it.packageName != context.packageName }
+                    .groupBy { it.packageName }
+                    .map { (packageName, records) ->
+                        val duration = records.sumOf { it.totalTimeInForeground }
+                        val appName = resolveAppName(context, packageName)
+                        mapOf<String, Any>(
+                            "packageName" to packageName,
+                            "appName" to appName,
+                            "foregroundMinutes" to (duration / 60_000L).toInt()
+                        )
+                    }
+                    .sortedByDescending { it["foregroundMinutes"] as Int }
+                    .take(12)
+
+                // Some Android builds return empty/incomplete daily aggregates even when
+                // Usage Access is granted. Fall back to foreground/background events.
+                if (summary.isEmpty()) {
+                    summary = queryEventSummary(context, manager, now)
+                    Log.i(TAG, "Daily usage aggregate empty; event fallback returned ${summary.size} apps")
+                } else {
+                    Log.i(TAG, "Daily usage aggregate returned ${summary.size} apps")
                 }
-                .sortedByDescending { it["foregroundMinutes"] as Int }
-                .take(12)
-
-            // Some Android builds return empty/incomplete daily aggregates even when
-            // Usage Access is granted. Fall back to foreground/background events.
-            if (summary.isEmpty()) {
-                summary = queryEventSummary(context, manager, now)
-                Log.i(TAG, "Daily usage aggregate empty; event fallback returned ${summary.size} apps")
+                updates["appUsageSummary"] = summary
             } else {
-                Log.i(TAG, "Daily usage aggregate returned ${summary.size} apps")
+                updates["appUsageSummary"] = FieldValue.delete()
+            }
+
+            if (activityEnabled) {
+                val recentApps = queryRecentAppHistory(context, manager, now)
+                updates["appActivityHistory"] = recentApps
+                Log.i(TAG, "Recent-app history returned ${recentApps.size} apps")
             }
 
             withContext(Dispatchers.IO) {
@@ -90,13 +108,7 @@ object AppUsageReporter {
                     FirebaseFirestore.getInstance()
                         .collection("pairings")
                         .document(code)
-                        .update(
-                            mapOf(
-                                "appUsageSummary" to summary,
-                                "appUsageEnabled" to true,
-                                "appUsagePermissionGranted" to true,
-                                "appUsageAt" to FieldValue.serverTimestamp()
-                            ))
+                        .update(updates)
                 )
             }
         } catch (error: Exception) {
@@ -112,6 +124,42 @@ object AppUsageReporter {
         } catch (_: Exception) {
             packageName
         }
+    }
+
+    private fun queryRecentAppHistory(
+        context: Context,
+        manager: UsageStatsManager,
+        now: Long
+    ): List<Map<String, Any>> {
+        val events = manager.queryEvents(now - DAY_MS, now)
+        val event = UsageEvents.Event()
+        val latestByPackage = mutableMapOf<String, Long>()
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val packageName = event.packageName ?: continue
+            if (packageName.isBlank() ||
+                packageName == context.packageName ||
+                packageName == "com.android.systemui"
+            ) continue
+
+            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            ) {
+                latestByPackage[packageName] = event.timeStamp
+            }
+        }
+
+        return latestByPackage.entries
+            .sortedByDescending { it.value }
+            .take(10)
+            .map { (packageName, openedAt) ->
+                mapOf(
+                    "packageName" to packageName,
+                    "appName" to resolveAppName(context, packageName),
+                    "lastOpenedAt" to com.google.firebase.Timestamp(java.util.Date(openedAt))
+                )
+            }
     }
 
     private fun queryEventSummary(

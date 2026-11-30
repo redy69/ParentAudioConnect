@@ -2081,8 +2081,12 @@ private var receivedMp3File: File? = null
             if (!fine && !coarse) issues.add("Izin lokasi")
         }
 
-        if ((prefs.getBoolean("child_app_block_consent", false) ||
+        if ((prefs.getBoolean("child_usage_audit_enabled", false) ||
              prefs.getBoolean("child_app_activity_consent", false)) &&
+            !AppUsageReporter.hasUsageAccess(this)
+        ) issues.add("Akses penggunaan aplikasi (Usage Access)")
+
+        if (prefs.getBoolean("child_app_block_consent", false) &&
             !isAppBlockAccessibilityEnabled()
         ) issues.add("Aksesibilitas SantetHP")
 
@@ -4173,14 +4177,14 @@ private var receivedMp3File: File? = null
         if (!::childAppActivityPanel.isInitialized) return
         val enabled = getSharedPreferences("parent_audio", MODE_PRIVATE)
             .getBoolean("child_app_activity_consent", false)
-        val serviceEnabled = isAppBlockAccessibilityEnabled()
+        val usageAccessEnabled = AppUsageReporter.hasUsageAccess(this)
         childAppActivityPanel.text = when {
             !enabled ->
-                "📱  PEMANTAUAN APLIKASI AKTIF\nNonaktif • Ketuk untuk membaca penjelasan dan memberi persetujuan"
-            !serviceEnabled ->
-                "📱  PEMANTAUAN APLIKASI AKTIF\nPersetujuan diberikan, tetapi Aksesibilitas belum aktif • Ketuk untuk pengaturan"
+                "📱  10 APLIKASI TERAKHIR DIBUKA\nNonaktif • Ketuk untuk membaca penjelasan dan memberi persetujuan"
+            !usageAccessEnabled ->
+                "📱  10 APLIKASI TERAKHIR DIBUKA\nPersetujuan diberikan, tetapi Usage Access belum aktif • Ketuk untuk pengaturan"
             else ->
-                "📱  PEMANTAUAN APLIKASI AKTIF\nAktif • Nama aplikasi yang tampil dikirim saat berganti aplikasi • Ketuk untuk menghentikan"
+                "📱  10 APLIKASI TERAKHIR DIBUKA\nAktif • Dipantau melalui Usage Access Android • Ketuk untuk menghentikan"
         }
     }
 
@@ -4188,15 +4192,15 @@ private var receivedMp3File: File? = null
         if (currentRole != "child") return
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
         val enabled = prefs.getBoolean("child_app_activity_consent", false)
-        val serviceEnabled = isAppBlockAccessibilityEnabled()
+        val usageAccessEnabled = AppUsageReporter.hasUsageAccess(this)
         val infoCards = if (enabled) listOf(
-            "STATUS" to "Pemantauan aplikasi aktif sedang diizinkan.",
-            "DATA YANG DIBAGIKAN" to "SantetHP hanya membagikan nama aplikasi yang tampil ketika berpindah aplikasi dan waktu deteksinya.",
-            "PRIVASI DAN KENDALI" to "SantetHP tidak membaca isi layar, pesan, foto, kata sandi, atau ketikan. Anda dapat menghentikannya kapan saja."
+            "STATUS" to if (usageAccessEnabled) "Pemantauan 10 aplikasi terakhir aktif menggunakan Usage Access." else "Persetujuan diberikan, tetapi izin Usage Access Android belum aktif.",
+            "DATA YANG DIBAGIKAN" to "SantetHP membagikan nama maksimal 10 aplikasi yang terakhir dibuka beserta waktu terakhir dibuka.",
+            "PRIVASI DAN KENDALI" to "SantetHP hanya membaca riwayat penggunaan aplikasi dari Android, bukan isi layar, pesan, foto, kata sandi, atau ketikan. Anda dapat menghentikannya kapan saja."
         ) else listOf(
-            "CARA KERJA" to "Jika disetujui, SantetHP mengirim nama aplikasi yang sedang tampil ke HP orang tua setiap kali aplikasi berganti melalui layanan Aksesibilitas Android.",
-            "BATASAN AKSES" to "SantetHP hanya membaca nama paket aplikasi, bukan isi layar, pesan, foto, kata sandi, atau ketikan. Fitur ini terpisah dari blokir aplikasi.",
-            "KENDALI DAN PRIVASI" to "Layanan Aksesibilitas harus diaktifkan secara manual. Pemantauan dapat dihentikan kapan saja dari HP anak."
+            "CARA KERJA" to "Jika disetujui, SantetHP memakai izin khusus Android bernama Usage Access untuk membaca riwayat aplikasi yang terakhir dibuka dan mengirim maksimal 10 nama aplikasi ke HP orang tua.",
+            "PENGATURAN IZIN" to "Aktifkan sakelar SantetHP pada halaman Akses penggunaan aplikasi Android. Izin yang sama juga dapat digunakan untuk Riwayat Penggunaan 24 Jam.",
+            "PRIVASI DAN KENDALI" to "Tidak perlu mengaktifkan Aksesibilitas untuk pemantauan ini. SantetHP tidak membaca isi layar, pesan, foto, kata sandi, atau ketikan. Pemantauan dapat dihentikan kapan saja dari HP anak."
         )
         val dialog = SantetHpDialogBuilder()
             .setTitle("Pemantauan aplikasi aktif")
@@ -4213,21 +4217,22 @@ private var receivedMp3File: File? = null
                 Toast.makeText(this, "Pemantauan aplikasi aktif dihentikan.", Toast.LENGTH_LONG).show()
             }
         } else {
-            dialog.setPositiveButton(if (serviceEnabled) "Saya setuju, aktifkan" else "Setuju & buka pengaturan") { _, _ ->
+            dialog.setPositiveButton(if (usageAccessEnabled) "Saya setuju, aktifkan" else "Setuju & buka Usage Access") { _, _ ->
                 prefs.edit().putBoolean("child_app_activity_consent", true).apply()
                 val code = prefs.getString("pair_code", null)
                 if (prefs.getString("pair_role", null) == "child" && !code.isNullOrBlank()) {
                     db.collection("pairings").document(code).update("appActivityConsent", true)
                 }
+                ChildDeviceStatusWorker.schedule(this)
                 updateChildAppActivityPanel()
-                if (!serviceEnabled) {
+                if (!usageAccessEnabled) {
                     try {
-                        startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
                     } catch (_: Exception) {
-                        Toast.makeText(this, "Pengaturan Aksesibilitas tidak tersedia", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Pengaturan Usage Access tidak tersedia", Toast.LENGTH_LONG).show()
                     }
                 } else {
-                    Toast.makeText(this, "Pemantauan aplikasi aktif diizinkan.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Pemantauan 10 aplikasi terakhir diizinkan.", Toast.LENGTH_LONG).show()
                 }
             }
         }
