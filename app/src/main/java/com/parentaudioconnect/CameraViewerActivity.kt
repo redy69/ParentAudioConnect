@@ -219,7 +219,7 @@ class CameraViewerActivity : Activity() {
             background = GradientDrawable().apply {
                 setColor(Color.rgb(235, 248, 239))
                 cornerRadius = dp(17).toFloat()
-                setStroke(dp(1), Color.rgb(194, 225, 204))
+                setStroke(dp(1), Color.rgb(4, 78, 56))
             }
             elevation = dp(2).toFloat()
             addView(cameraHeaderRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30)))
@@ -907,7 +907,7 @@ private class CameraRadarView(context: android.content.Context) : View(context) 
         canvas.rotate(angle, cx, cy)
         val sector = android.graphics.Path().apply {
             moveTo(cx, cy)
-            arcTo(cx-r, cy-r, cx+r, cy+r, -38f, 76f)
+            arcTo(cx-r, cy-r, cx+r, cy+r, -38f, 76f, false)
             close()
         }
         canvas.drawPath(sector, paint)
