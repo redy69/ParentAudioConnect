@@ -13,6 +13,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import android.widget.TextView
 import android.widget.Toast
 import com.google.firebase.auth.FirebaseAuth
@@ -61,6 +63,8 @@ class CameraViewerActivity : Activity() {
     private lateinit var status: TextView
     private var code: String = ""
     private var facing = "back"
+    private var selectedResolution = "720"
+    private var resolutionSpinnerInitialized = false
     private var stopping = false
     private var audioMuted = true
     private lateinit var audioToggle: Button
@@ -117,20 +121,43 @@ class CameraViewerActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             ))
-
+        }
+        val resolutionSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@CameraViewerActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("240p", "360p", "480p", "540p", "720p"))
+            setSelection(4)
+            minimumWidth = dp(88)
+            setPadding(dp(6), 0, dp(6), 0)
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val value = arrayOf("240", "360", "480", "540", "720")[position]
+                    if (!resolutionSpinnerInitialized) { resolutionSpinnerInitialized = true; selectedResolution = value; return }
+                    if (value != selectedResolution) { selectedResolution = value; sendCameraCommand("resolution", facing, closeAfter = false, resolution = value) }
+                }
+            }
+        }
+        val cameraInfoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(3), dp(4), dp(3))
             val cameraCredit = TextView(this@CameraViewerActivity).apply {
-                text = "Camera by lim45ekawan"
+                text = "Camera by: lim45ekawan"
                 setTextColor(Color.rgb(57, 201, 138))
-                textSize = 10f
+                textSize = 11f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 includeFontPadding = false
-                setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), Color.BLACK)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            addView(cameraCredit, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END
-            ).apply { setMargins(dp(10), dp(10), dp(10), dp(10)) })
+            addView(cameraCredit)
+            addView(resolutionSpinner, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)))
+        }
+        val cameraBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = GradientDrawable().apply { setColor(Color.rgb(12, 22, 18)); cornerRadius = dp(17).toFloat(); setStroke(dp(1), Color.rgb(45, 119, 87)) }
+            elevation = dp(2).toFloat()
+            addView(videoFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(cameraInfoRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
         }
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -175,8 +202,9 @@ class CameraViewerActivity : Activity() {
         root.addView(View(this), LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
-        root.addView(videoFrame, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, previewHeightPx
+        videoFrame.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, previewHeightPx)
+        root.addView(cameraBox, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
             bottomMargin = dp(12)
         })
@@ -346,7 +374,7 @@ class CameraViewerActivity : Activity() {
         sendCameraCommand("stop", facing, closeAfter = true)
     }
 
-    private fun sendCameraCommand(action: String, requestedFacing: String, closeAfter: Boolean) {
+    private fun sendCameraCommand(action: String, requestedFacing: String, closeAfter: Boolean, resolution: String? = null) {
         scope.launch {
             try {
                 val idToken = FirebaseAuth.getInstance().currentUser
@@ -358,9 +386,10 @@ class CameraViewerActivity : Activity() {
                         .put("code", code)
                         .put("requestId", UUID.randomUUID().toString())
                         .put("action", action)
-                        .put("facing", requestedFacing))
+                        .put("facing", requestedFacing)
+                        .put("resolution", resolution ?: selectedResolution))
                 }
-                status.text = if (closeAfter) "Perintah menghentikan kamera dikirim" else
+                status.text = if (action == "resolution") "Mengubah resolusi kamera…" else if (closeAfter) "Perintah menghentikan kamera dikirim" else
                     "Perintah kamera " + (if (requestedFacing == "front") "depan" else "belakang") + " dikirim"
                 if (closeAfter) finish()
             } catch (error: Exception) {
