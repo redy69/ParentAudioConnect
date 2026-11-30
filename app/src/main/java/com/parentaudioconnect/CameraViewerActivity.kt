@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.Spinner
 import android.widget.ArrayAdapter
 import android.widget.TextView
@@ -67,6 +68,16 @@ class CameraViewerActivity : Activity() {
     // Release it before sharing the renderer with the next candidate's EGL context.
     private var rendererInitAttempted = false
     private lateinit var status: TextView
+    private lateinit var cameraContent: LinearLayout
+    private lateinit var connectionOverlay: LinearLayout
+    private lateinit var connectionMessage: TextView
+    private lateinit var connectionSpinner: ProgressBar
+    private var videoReceived = false
+    private val connectionTimeout = Runnable {
+        if (!videoReceived && !isFinishing && !isDestroyed) {
+            showConnectionFailure("Kamera anak belum mengirim video. Periksa koneksi internet dan pastikan aplikasi anak aktif.")
+        }
+    }
     private var code: String = ""
     private var facing = "front"
     private var selectedResolution = "360"
@@ -101,7 +112,9 @@ class CameraViewerActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
             setPadding(dp(12), dp(12), dp(12), dp(12))
+            visibility = View.GONE
         }
+        cameraContent = root
         status = TextView(this).apply {
             text = "Menghubungkan kamera anak…"
             setTextColor(Color.rgb(220, 245, 235))
@@ -261,14 +274,131 @@ class CameraViewerActivity : Activity() {
         root.addView(controls, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
-        setContentView(root)
-
+        val host = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(7, 17, 13))
+            addView(root, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ))
+        }
+        connectionOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            setBackgroundColor(Color.rgb(7, 17, 13))
+        }
+        connectionSpinner = ProgressBar(this).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.rgb(69, 205, 145))
+        }
+        connectionMessage = TextView(this).apply {
+            text = "Menyiapkan koneksi kamera anak…"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(22), dp(8), dp(18))
+        }
+        val retry = Button(this).apply {
+            text = "COBA LAGI"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = cameraControlBackground(Color.rgb(20, 122, 78))
+            setOnClickListener { retryCameraConnection() }
+        }
+        val cancel = Button(this).apply {
+            text = "BATAL"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = cameraControlBackground(Color.rgb(100, 100, 100))
+            setOnClickListener { cancelCameraConnection() }
+        }
+        connectionOverlay.addView(connectionSpinner, LinearLayout.LayoutParams(dp(54), dp(54)))
+        connectionOverlay.addView(connectionMessage, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        connectionOverlay.addView(retry, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
+        ).apply { topMargin = dp(10) })
+        connectionOverlay.addView(cancel, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
+        ).apply { topMargin = dp(8) })
+        host.addView(connectionOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        setContentView(host)
+        showConnectionLoading("Menghubungkan ke kamera HP anak…")
         connectToCameraRoom()
+    }
+
+    private fun showConnectionLoading(message: String) {
+        if (isFinishing || isDestroyed) return
+        cameraContent.visibility = View.GONE
+        connectionOverlay.visibility = View.VISIBLE
+        connectionSpinner.visibility = View.VISIBLE
+        connectionMessage.text = message
+        if (connectionOverlay.childCount >= 4) {
+            connectionOverlay.getChildAt(2).visibility = View.GONE
+            connectionOverlay.getChildAt(3).visibility = View.GONE
+        }
+        backupPauseHandler.removeCallbacks(connectionTimeout)
+        backupPauseHandler.postDelayed(connectionTimeout, 40_000L)
+    }
+
+    private fun showCameraContent() {
+        if (isFinishing || isDestroyed) return
+        videoReceived = true
+        backupPauseHandler.removeCallbacks(connectionTimeout)
+        connectionOverlay.visibility = View.GONE
+        cameraContent.visibility = View.VISIBLE
+    }
+
+    private fun showConnectionFailure(message: String) {
+        if (isFinishing || isDestroyed || videoReceived) return
+        backupPauseHandler.removeCallbacks(connectionTimeout)
+        reconnectJob?.cancel()
+        reconnectJob = null
+        cameraContent.visibility = View.GONE
+        connectionOverlay.visibility = View.VISIBLE
+        connectionSpinner.visibility = View.GONE
+        connectionMessage.text = "Gagal terhubung:\n$message"
+        if (connectionOverlay.childCount >= 4) {
+            connectionOverlay.getChildAt(2).visibility = View.VISIBLE
+            connectionOverlay.getChildAt(3).visibility = View.VISIBLE
+        }
+    }
+
+    private fun retryCameraConnection() {
+        if (connecting || isFinishing || isDestroyed) return
+        videoReceived = false
+        reconnectJob?.cancel()
+        reconnectJob = null
+        showConnectionLoading("Mencoba menghubungkan kembali…")
+        val oldRoom = room
+        room = null
+        roomEventsJob?.cancel()
+        roomEventsJob = null
+        scope.launch {
+            if (oldRoom != null) withContext(Dispatchers.IO) {
+                try { oldRoom.disconnect() } catch (_: Exception) { }
+                try { oldRoom.release() } catch (_: Exception) { }
+            }
+            connectToCameraRoom()
+        }
+    }
+
+    private fun cancelCameraConnection() {
+        if (stopping || isFinishing) return
+        stopping = true
+        reconnectJob?.cancel()
+        reconnectJob = null
+        sendCameraCommand("stop", facing, closeAfter = true)
     }
 
     private fun connectToCameraRoom() {
         if (connecting || isFinishing || isDestroyed) return
         connecting = true
+        showConnectionLoading("Menghubungkan ke kamera HP anak…")
         scope.launch {
             try {
                 status.text = "Meminta akses tayangan kamera…"
@@ -316,6 +446,7 @@ class CameraViewerActivity : Activity() {
                                             is VideoTrack -> runOnUiThread {
                                                 subscribedTrack.addRenderer(renderer)
                                                 status.text = "KAMERA ANAK TERHUBUNG"
+                                                showCameraContent()
                                             }
                                             is RemoteAudioTrack -> runOnUiThread {
                                                 remoteAudioTracks.add(subscribedTrack)
@@ -328,6 +459,8 @@ class CameraViewerActivity : Activity() {
                                             room = null
                                             remoteAudioTracks.clear()
                                             runOnUiThread {
+                                                videoReceived = false
+                                                showConnectionLoading("Koneksi kamera terputus • mencoba menyambungkan kembali…")
                                                 status.text = "Koneksi kamera terputus • menyambungkan kembali…"
                                             }
                                             // Always queue recovery. The reconnect coroutine waits for
@@ -371,8 +504,9 @@ class CameraViewerActivity : Activity() {
                 remoteAudioTracks.clear()
                 roomEventsJob?.cancel()
                 roomEventsJob = null
-                status.text = "Gagal menghubungkan kamera: ${error.localizedMessage ?: "periksa koneksi"}"
-                scheduleCameraReconnect(null)
+                val reason = error.localizedMessage ?: "periksa koneksi internet dan akun orang tua"
+                status.text = "Gagal menghubungkan kamera: $reason"
+                showConnectionFailure(reason)
             } finally {
                 connecting = false
             }
@@ -705,6 +839,7 @@ class CameraViewerActivity : Activity() {
             }
         }
         backupPauseHandler.removeCallbacks(backupPauseHeartbeat)
+        backupPauseHandler.removeCallbacks(connectionTimeout)
         ParentDriveBackupMediaGate.resume(this, ParentDriveBackupMediaGate.REASON_CAMERA_LIVE)
         super.onDestroy()
     }
