@@ -154,6 +154,7 @@ class CameraViewerActivity : Activity() {
             topMargin = dp(10)
             marginEnd = dp(10)
         })
+        updateFlashControl()
         val resolutionSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@CameraViewerActivity, android.R.layout.simple_spinner_item, arrayOf("240p", "360p", "480p", "540p", "720p")).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             setSelection(1)
@@ -209,9 +210,9 @@ class CameraViewerActivity : Activity() {
             updateFlashControl()
             sendCameraCommand("switch", facing, closeAfter = false)
         }
-        microphoneAudioButton = createCameraControl("🎙 MIC OFF", Color.rgb(190, 42, 52))
+        microphoneAudioButton = createCameraControl("🎙 MIC OFF", Color.rgb(190, 42, 52)).apply { contentDescription = "Suara lingkungan" }
         microphoneAudioButton.setOnClickListener { setCameraAudioSource(internal = false, enabled = !microphoneAudioEnabled) }
-        internalAudioButton = createCameraControl("▣ INTERNAL OFF", Color.rgb(190, 42, 52))
+        internalAudioButton = createCameraControl("▣ INT OFF", Color.rgb(190, 42, 52)).apply { contentDescription = "Audio internal" }
         internalAudioButton.setOnClickListener { setCameraAudioSource(internal = true, enabled = !internalAudioEnabled) }
         val stop = createCameraControl("HENTIKAN", Color.rgb(190, 42, 52))
         stop.setOnClickListener { confirmStopCamera() }
@@ -340,6 +341,10 @@ class CameraViewerActivity : Activity() {
                 }
                 cameraAudioServerId = liveKitConnection.serverId
                 room = activeRoom
+                if (isCameraAudioEnabled()) {
+                    val audioToken = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.awaitResult()?.token
+                    if (audioToken != null) connectToCameraAudioRoom(audioToken, liveKitConnection.serverId)
+                }
                 status.text = "Server disamakan • meminta kamera HP anak…"
                 sendCameraCommand("start", "front", closeAfter = false)
             } catch (error: Exception) {
@@ -594,7 +599,7 @@ class CameraViewerActivity : Activity() {
         microphoneAudioButton.background = cameraControlBackground(
             if (microphoneAudioEnabled) Color.rgb(20, 122, 78) else Color.rgb(190, 42, 52)
         )
-        internalAudioButton.text = if (internalAudioEnabled) "▣ INTERNAL ON" else "▣ INTERNAL OFF"
+        internalAudioButton.text = if (internalAudioEnabled) "▣ INT ON" else "▣ INT OFF"
         internalAudioButton.background = cameraControlBackground(
             if (internalAudioEnabled) Color.rgb(20, 122, 78) else Color.rgb(190, 42, 52)
         )
