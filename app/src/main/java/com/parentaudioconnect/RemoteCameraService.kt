@@ -237,7 +237,7 @@ class RemoteCameraService : Service() {
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
             .putBoolean("remote_camera_audio_consent", false).apply()
         scope.launch {
-            try { room?.localParticipant?.setMicrophoneEnabled(false) } catch (_: Exception) { }
+            stopCameraAudio()
             val cameraActive = cameraTrack != null
             updateNotification(
                 if (cameraActive) "KAMERA AKTIF • suara lingkungan dimatikan dari HP anak"
@@ -555,6 +555,7 @@ class RemoteCameraService : Service() {
         cameraStopJob?.cancel()
         cameraStopJob = null
         scope.launch {
+            stopCameraAudio()
             val participant = room?.localParticipant
             try { participant?.setMicrophoneEnabled(false) } catch (_: Exception) { }
             val track = cameraTrack
@@ -676,6 +677,11 @@ class RemoteCameraService : Service() {
         reconnectJob?.cancel()
         roomEventsJob?.cancel()
         scope.cancel()
+        stopCameraAudio()
+        try { projectionCallback?.let { mediaProjection?.unregisterCallback(it) } } catch (_: Exception) { }
+        projectionCallback = null
+        try { mediaProjection?.stop() } catch (_: Exception) { }
+        mediaProjection = null
         val activeRoom = room
         room = null
         cameraTrack = null
