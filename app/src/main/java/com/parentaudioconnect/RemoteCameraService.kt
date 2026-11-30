@@ -61,6 +61,8 @@ class RemoteCameraService : Service() {
         const val ACTION_STOP_CAMERA = "com.santethp.camera.STOP"
         const val ACTION_SWITCH_CAMERA = "com.santethp.camera.SWITCH"
         const val ACTION_SET_RESOLUTION = "com.santethp.camera.RESOLUTION"
+        const val ACTION_START_CAMERA_AUDIO = "com.santethp.camera.AUDIO_START"
+        const val ACTION_STOP_CAMERA_AUDIO = "com.santethp.camera.AUDIO_STOP"
         const val ACTION_REVOKE_AUDIO = "com.santethp.camera.REVOKE_AUDIO"
         const val ACTION_DISARM = "com.santethp.camera.DISARM"
         const val EXTRA_REQUEST_ID = "request_id"
@@ -134,6 +136,8 @@ class RemoteCameraService : Service() {
                 }
             }
             ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan")
+            ACTION_START_CAMERA_AUDIO -> startCameraAudioOnDemand()
+            ACTION_STOP_CAMERA_AUDIO -> scope.launch { stopCameraAudio(); updateNotification("Kamera aktif • audio dimatikan oleh orang tua") }
             ACTION_SWITCH_CAMERA -> switchCamera(intent.getStringExtra("facing") ?: "back")
             ACTION_SET_RESOLUTION -> setCameraResolution(intent.getStringExtra("resolution") ?: "360")
             ACTION_REVOKE_AUDIO -> revokeCameraAudioConsent()
@@ -391,25 +395,36 @@ class RemoteCameraService : Service() {
                     highPassFilter = true,
                     typingNoiseDetection = false
                 )
-                val audioEnabled = if (hasCameraAudioConsent() && mediaProjection != null) {
-                    try {
-                        startCameraAudio()
-                        true
-                    } catch (error: Exception) {
-                        updateNotification("Kamera aktif • audio internal gagal: ${error.localizedMessage ?: "izin audio"}")
-                        false
-                    }
-                } else false
-                updateNotification(
-                    if (audioEnabled) "KAMERA + AUDIO INTERNAL AKTIF • suara HP dikirim ke orang tua"
-                    else "KAMERA AKTIF • audio internal belum diizinkan"
-                )
+                // Audio is strictly opt-in from the parent. Opening Camera Live
+                // must never create an audio room or start playback capture.
+                updateNotification("KAMERA AKTIF • menunggu perintah audio orang tua")
                 delay(MAX_CAMERA_SESSION_MS)
                 stopCamera("Sesi kamera berakhir otomatis setelah 10 menit")
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 updateNotification("Kamera gagal aktif: ${error.localizedMessage ?: "kesalahan"}")
+            }
+        }
+    }
+
+    private fun startCameraAudioOnDemand() {
+        if (cameraTrack == null) {
+            updateNotification("Kamera aktif • audio menunggu kamera siap")
+            return
+        }
+        if (!hasCameraAudioConsent() || mediaProjection == null) {
+            updateNotification("Kamera aktif • izin audio internal belum aktif")
+            return
+        }
+        scope.launch {
+            try {
+                if (cameraAudioRoom != null) return@launch
+                startCameraAudio()
+                updateNotification("KAMERA + AUDIO AKTIF • suara HP dan sekitar dikirim")
+            } catch (error: Exception) {
+                stopCameraAudio()
+                updateNotification("Audio kamera gagal tersambung: ${error.localizedMessage ?: "coba lagi"}")
             }
         }
     }
