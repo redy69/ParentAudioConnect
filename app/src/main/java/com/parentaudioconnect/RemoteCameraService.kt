@@ -66,6 +66,7 @@ class RemoteCameraService : Service() {
         const val ACTION_START_CAMERA = "com.santethp.camera.START"
         const val ACTION_STOP_CAMERA = "com.santethp.camera.STOP"
         const val ACTION_SWITCH_CAMERA = "com.santethp.camera.SWITCH"
+        const val ACTION_SET_RESOLUTION = "com.santethp.camera.RESOLUTION"
         const val ACTION_REVOKE_AUDIO = "com.santethp.camera.REVOKE_AUDIO"
         const val ACTION_DISARM = "com.santethp.camera.DISARM"
         const val EXTRA_REQUEST_ID = "request_id"
@@ -85,6 +86,8 @@ class RemoteCameraService : Service() {
     private var reconnectJob: Job? = null
     private var pendingCameraRequestId: String? = null
     private var pendingCameraFacing: String = "back"
+    @Volatile private var cameraFacing: String = "back"
+    @Volatile private var cameraResolution: String = "720"
     @Volatile private var connecting = false
     @Volatile private var preferredServerId: String? = null
     @Volatile private var activeServerId: String? = null
@@ -132,6 +135,7 @@ class RemoteCameraService : Service() {
             }
             ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan")
             ACTION_SWITCH_CAMERA -> switchCamera(intent.getStringExtra("facing") ?: "back")
+            ACTION_SET_RESOLUTION -> setCameraResolution(intent.getStringExtra("resolution") ?: "720")
             ACTION_REVOKE_AUDIO -> revokeCameraAudioConsent()
             ACTION_DISARM -> disarm()
             else -> {
@@ -310,15 +314,15 @@ class RemoteCameraService : Service() {
                 // Use one LiveKit-owned camera session. The processor is attached
                 // to this exact track; do not register a second CameraX session.
                 val participant = activeRoom.localParticipant
+                cameraFacing = facing
+                val preset = cameraPreset(cameraResolution)
                 val captureOptions = participant.videoTrackCaptureDefaults.copy(
                     position = if (facing == "front") CameraPosition.FRONT else CameraPosition.BACK,
-                    captureParams = VideoPreset43.H1080.capture
+                    captureParams = preset.capture
                 )
                 participant.videoTrackCaptureDefaults = captureOptions
                 participant.videoTrackPublishDefaults =
-                    participant.videoTrackPublishDefaults.copy(
-                        videoEncoding = VideoPreset43.H1080.encoding
-                    )
+                    participant.videoTrackPublishDefaults.copy(videoEncoding = preset.encoding)
 
                 val track = participant.createVideoTrack(
                     options = captureOptions,
@@ -533,7 +537,59 @@ class RemoteCameraService : Service() {
             Log.w("SantetHPCamera", "Could not apply supported Camera2 focus/quality modes", error)
         }
     }
+    private fun cameraPreset(resolution: String): VideoPreset43 = when (resolution) {
+        "240" -> VideoPreset43.H240
+        "360" -> VideoPreset43.H360
+        "480" -> VideoPreset43.H480
+        "540" -> VideoPreset43.H540
+        else -> VideoPreset43.H720
+    }
+
+    private fun setCameraResolution(requested: String) {
+        val resolution = requested.takeIf { it in setOf("240", "360", "480", "540", "720") } ?: "720"
+        cameraResolution = resolution
+        scope.launch {
+            val activeRoom = room
+            val oldTrack = cameraTrack
+            if (activeRoom == null || oldTrack == null) {
+                updateNotification("Resolusi " + resolution + "p disimpan untuk sesi kamera berikutnya")
+                return@launch
+            }
+            val participant = activeRoom.localParticipant
+            updateNotification("Mengubah kamera ke " + resolution + "p…")
+            stopCameraSettings()
+            cameraTrack = null
+            try { participant.unpublishTrack(oldTrack) } catch (_: Exception) { }
+            try { oldTrack.dispose() } catch (_: Exception) { }
+            try {
+                val preset = cameraPreset(resolution)
+                val captureOptions = participant.videoTrackCaptureDefaults.copy(
+                    position = if (cameraFacing == "front") CameraPosition.FRONT else CameraPosition.BACK,
+                    captureParams = preset.capture
+                )
+                participant.videoTrackCaptureDefaults = captureOptions
+                participant.videoTrackPublishDefaults = participant.videoTrackPublishDefaults.copy(videoEncoding = preset.encoding)
+                val newTrack = participant.createVideoTrack(options = captureOptions, videoProcessor = NaturalCameraVideoProcessor())
+                try {
+                    newTrack.startCapture()
+                    observeCameraSessions(newTrack)
+                    if (!participant.publishVideoTrack(newTrack)) throw IllegalStateException("LiveKit gagal menerbitkan kamera pada resolusi baru")
+                    cameraTrack = newTrack
+                    updateNotification("KAMERA AKTIF • resolusi " + resolution + "p")
+                } catch (error: Exception) {
+                    stopCameraSettings()
+                    try { participant.unpublishTrack(newTrack) } catch (_: Exception) { }
+                    try { newTrack.dispose() } catch (_: Exception) { }
+                    throw error
+                }
+            } catch (error: Exception) {
+                updateNotification("Gagal mengubah resolusi: " + (error.localizedMessage ?: "kamera tidak siap"))
+            }
+        }
+    }
+
     private fun switchCamera(facing: String) {
+        cameraFacing = if (facing == "front") "front" else "back"
         scope.launch {
             try {
                 val track = cameraTrack
