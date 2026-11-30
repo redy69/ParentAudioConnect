@@ -71,8 +71,12 @@ class CameraViewerActivity : Activity() {
     private var selectedResolution = "360"
     private var resolutionSpinnerInitialized = false
     private var stopping = false
-    private var audioMuted = true
-    private lateinit var audioToggle: Button
+    private var microphoneAudioEnabled = false
+    private var internalAudioEnabled = false
+    private var flashEnabled = false
+    private lateinit var microphoneAudioButton: Button
+    private lateinit var internalAudioButton: Button
+    private lateinit var flashButton: Button
     private val remoteAudioTracks = linkedSetOf<RemoteAudioTrack>()
     private val backupPauseHandler = Handler(Looper.getMainLooper())
     private val backupPauseHeartbeat = object : Runnable {
@@ -127,6 +131,29 @@ class CameraViewerActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             ))
         }
+        flashButton = Button(this).apply {
+            text = "⚡"
+            textSize = 21f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            minWidth = dp(46)
+            minHeight = dp(46)
+            setPadding(0, 0, 0, 0)
+            elevation = dp(5).toFloat()
+            stateListAnimator = null
+            contentDescription = "Flash kamera"
+            setOnClickListener {
+                if (facing != "back") return@setOnClickListener
+                flashEnabled = !flashEnabled
+                updateFlashControl()
+                sendCameraCommand(if (flashEnabled) "camera_torch_on" else "camera_torch_off", facing, closeAfter = false)
+            }
+        }
+        videoFrame.addView(flashButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(10)
+            marginEnd = dp(10)
+        })
         val resolutionSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@CameraViewerActivity, android.R.layout.simple_spinner_item, arrayOf("240p", "360p", "480p", "540p", "720p")).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             setSelection(1)
@@ -175,41 +202,24 @@ class CameraViewerActivity : Activity() {
             switch.background = cameraControlBackground(
                 if (facing == "front") Color.rgb(31, 139, 103) else Color.rgb(20, 116, 91)
             )
+            if (facing == "front" && flashEnabled) {
+                flashEnabled = false
+                sendCameraCommand("camera_torch_off", "back", closeAfter = false)
+            }
+            updateFlashControl()
             sendCameraCommand("switch", facing, closeAfter = false)
         }
-        audioToggle = createCameraControl("🔇 MUTE", Color.rgb(190, 42, 52))
-        audioToggle.setOnClickListener {
-            audioMuted = !audioMuted
-            updateRemoteAudioOutput()
-            if (audioMuted) {
-                sendCameraCommand("audio_stop", facing, closeAfter = false)
-                disconnectCameraAudioRoom()
-                status.text = "Kamera aktif • audio dimatikan"
-            } else {
-                val serverId = cameraAudioServerId
-                if (serverId != null) {
-                    sendCameraCommand("audio_start", facing, closeAfter = false)
-                    val idTokenJob = scope.launch {
-                        val idToken = FirebaseAuth.getInstance().currentUser
-                            ?.getIdToken(false)?.awaitResult()?.token ?: return@launch
-                        connectToCameraAudioRoom(idToken, serverId)
-                    }
-                }
-            }
-        }
+        microphoneAudioButton = createCameraControl("🎙 MIC OFF", Color.rgb(190, 42, 52))
+        microphoneAudioButton.setOnClickListener { setCameraAudioSource(internal = false, enabled = !microphoneAudioEnabled) }
+        internalAudioButton = createCameraControl("▣ INTERNAL OFF", Color.rgb(190, 42, 52))
+        internalAudioButton.setOnClickListener { setCameraAudioSource(internal = true, enabled = !internalAudioEnabled) }
         val stop = createCameraControl("HENTIKAN", Color.rgb(190, 42, 52))
         stop.setOnClickListener { confirmStopCamera() }
         val controlParams = LinearLayout.LayoutParams(0, dp(50), 1f)
-        controls.addView(switch, LinearLayout.LayoutParams(controlParams).apply {
-            marginEnd = dp(4)
-        })
-        controls.addView(audioToggle, LinearLayout.LayoutParams(controlParams).apply {
-            marginStart = dp(2)
-            marginEnd = dp(2)
-        })
-        controls.addView(stop, LinearLayout.LayoutParams(controlParams).apply {
-            marginStart = dp(4)
-        })
+        controls.addView(switch, LinearLayout.LayoutParams(controlParams).apply { marginEnd = dp(3) })
+        controls.addView(microphoneAudioButton, LinearLayout.LayoutParams(controlParams).apply { marginStart = dp(2); marginEnd = dp(2) })
+        controls.addView(internalAudioButton, LinearLayout.LayoutParams(controlParams).apply { marginStart = dp(2); marginEnd = dp(2) })
+        controls.addView(stop, LinearLayout.LayoutParams(controlParams).apply { marginStart = dp(3) })
         root.addView(status, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10) })
@@ -349,7 +359,7 @@ class CameraViewerActivity : Activity() {
     }
 
     private fun connectToCameraAudioRoom(idToken: String, serverId: String) {
-        if (audioMuted || cameraAudioConnecting || isFinishing || isDestroyed) return
+        if (!isCameraAudioEnabled() || cameraAudioConnecting || isFinishing || isDestroyed) return
         cameraAudioConnecting = true
         cameraAudioReconnectJob?.cancel()
         cameraAudioReconnectJob = null
@@ -402,13 +412,13 @@ class CameraViewerActivity : Activity() {
                         }
                     }
                 )
-                if (audioMuted || isFinishing || isDestroyed || cameraAudioRoom !== connection.room) {
+                if (!isCameraAudioEnabled() || isFinishing || isDestroyed || cameraAudioRoom !== connection.room) {
                     try { connection.room.disconnect() } catch (_: Exception) { }
                     try { connection.room.release() } catch (_: Exception) { }
                     throw IllegalStateException("Koneksi audio kamera terputus saat proses penyambungan")
                 }
                 runOnUiThread {
-                    if (!audioMuted) updateRemoteAudioOutput()
+                    if (isCameraAudioEnabled()) updateRemoteAudioOutput()
                     if (remoteAudioTracks.isEmpty()) status.text = "Kamera terhubung • menunggu audio HP anak…"
                 }
             } catch (error: Exception) {
@@ -418,7 +428,7 @@ class CameraViewerActivity : Activity() {
                 runOnUiThread {
                     status.text = "Kamera terhubung • audio terpisah sedang menyambung ulang"
                 }
-                if (!audioMuted) scheduleCameraAudioReconnect()
+                if (isCameraAudioEnabled()) scheduleCameraAudioReconnect()
             } finally {
                 cameraAudioConnecting = false
             }
@@ -426,14 +436,14 @@ class CameraViewerActivity : Activity() {
     }
 
     private fun scheduleCameraAudioReconnect() {
-        if (audioMuted || cameraAudioReconnectJob?.isActive == true || isFinishing || isDestroyed) return
+        if (!isCameraAudioEnabled() || cameraAudioReconnectJob?.isActive == true || isFinishing || isDestroyed) return
         val serverId = cameraAudioServerId ?: return
         cameraAudioReconnectJob = scope.launch {
             kotlinx.coroutines.delay(2500)
             while (cameraAudioConnecting && !isFinishing && !isDestroyed) {
                 kotlinx.coroutines.delay(400)
             }
-            if (!audioMuted && !isFinishing && !isDestroyed && cameraAudioRoom == null) {
+            if (isCameraAudioEnabled() && !isFinishing && !isDestroyed && cameraAudioRoom == null) {
                 val idToken = FirebaseAuth.getInstance().currentUser
                     ?.getIdToken(false)?.awaitResult()?.token ?: return@launch
                 connectToCameraAudioRoom(idToken, serverId)
@@ -536,20 +546,6 @@ class CameraViewerActivity : Activity() {
         }
     }
 
-    private fun maximizeMediaVolume() {
-        try {
-            val audioManager = getSystemService(AudioManager::class.java) ?: return
-            val maximum = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            audioManager.setStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                maximum,
-                0
-            )
-        } catch (_: Exception) {
-            // Keep the camera session alive if the device restricts volume changes.
-        }
-    }
-
     private fun disconnectCameraAudioRoom() {
         cameraAudioReconnectJob?.cancel()
         cameraAudioReconnectJob = null
@@ -565,16 +561,59 @@ class CameraViewerActivity : Activity() {
         }
     }
 
+    private fun isCameraAudioEnabled(): Boolean = microphoneAudioEnabled || internalAudioEnabled
+
+    private fun setCameraAudioSource(internal: Boolean, enabled: Boolean) {
+        if (internal) internalAudioEnabled = enabled else microphoneAudioEnabled = enabled
+        updateCameraAudioControls()
+        updateRemoteAudioOutput()
+        val action = when {
+            internal && enabled -> "camera_audio_internal_start"
+            internal -> "camera_audio_internal_stop"
+            enabled -> "camera_audio_mic_start"
+            else -> "camera_audio_mic_stop"
+        }
+        sendCameraCommand(action, facing, closeAfter = false)
+        if (isCameraAudioEnabled()) {
+            val serverId = cameraAudioServerId
+            if (serverId != null) {
+                scope.launch {
+                    val idToken = FirebaseAuth.getInstance().currentUser
+                        ?.getIdToken(false)?.awaitResult()?.token ?: return@launch
+                    connectToCameraAudioRoom(idToken, serverId)
+                }
+            }
+        } else {
+            disconnectCameraAudioRoom()
+            status.text = "Kamera aktif • kedua sumber audio dimatikan"
+        }
+    }
+
+    private fun updateCameraAudioControls() {
+        microphoneAudioButton.text = if (microphoneAudioEnabled) "🎙 MIC ON" else "🎙 MIC OFF"
+        microphoneAudioButton.background = cameraControlBackground(
+            if (microphoneAudioEnabled) Color.rgb(20, 122, 78) else Color.rgb(190, 42, 52)
+        )
+        internalAudioButton.text = if (internalAudioEnabled) "▣ INTERNAL ON" else "▣ INTERNAL OFF"
+        internalAudioButton.background = cameraControlBackground(
+            if (internalAudioEnabled) Color.rgb(20, 122, 78) else Color.rgb(190, 42, 52)
+        )
+    }
+
+    private fun updateFlashControl() {
+        flashButton.isEnabled = facing == "back"
+        flashButton.alpha = if (facing == "back") 1f else 0.45f
+        flashButton.background = cameraControlBackground(
+            if (facing != "back") Color.rgb(85, 85, 85)
+            else if (flashEnabled) Color.rgb(20, 122, 78) else Color.rgb(190, 42, 52)
+        )
+    }
+
     private fun updateRemoteAudioOutput() {
-        val gain = if (audioMuted) 0.0 else CAMERA_AUDIO_RECEIVE_GAIN
-        if (!audioMuted) maximizeMediaVolume()
+        val gain = if (isCameraAudioEnabled()) CAMERA_AUDIO_RECEIVE_GAIN else 0.0
         remoteAudioTracks.toList().forEach { track ->
             try { track.setVolume(gain) } catch (_: Exception) { }
         }
-        audioToggle.text = if (audioMuted) "🔇 MUTE" else "🔊 SUARA ON"
-        audioToggle.background = cameraControlBackground(
-            if (audioMuted) Color.rgb(190, 42, 52) else Color.rgb(20, 122, 78)
-        )
     }
 
     private fun createCameraControl(label: String, color: Int): Button = Button(this).apply {
