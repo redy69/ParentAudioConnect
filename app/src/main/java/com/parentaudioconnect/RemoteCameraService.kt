@@ -464,22 +464,46 @@ class RemoteCameraService : Service() {
         audioTrack.setAudioBufferCallback(capturer)
     }
 
-    private fun stopCameraAudio() {
+    private suspend fun stopCameraAudio() {
+        // Detach and release the playback capturer synchronously before disconnecting.
+        // Previously the microphone disable/disconnect ran in a detached child coroutine,
+        // which could be cancelled as the service was being destroyed.
+        val oldRoom = cameraAudioRoom
+        cameraAudioRoom = null
         val capturer = cameraAudioCapturer
         cameraAudioCapturer = null
         try {
-            cameraAudioRoom?.localParticipant?.let { participant ->
+            oldRoom?.localParticipant?.let { participant ->
                 val track = participant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
                 track?.setAudioBufferCallback(null)
             }
         } catch (_: Exception) { }
         try { capturer?.releaseAudioResources() } catch (_: Exception) { }
-        val oldRoom = cameraAudioRoom
-        cameraAudioRoom = null
-        if (oldRoom != null) scope.launch {
+        if (oldRoom != null) {
             try { oldRoom.localParticipant.setMicrophoneEnabled(false) } catch (_: Exception) { }
             try { oldRoom.disconnect() } catch (_: Exception) { }
             try { oldRoom.release() } catch (_: Exception) { }
+        }
+    }
+
+    private fun stopCameraAudioDuringDestroy() {
+        val oldRoom = cameraAudioRoom
+        cameraAudioRoom = null
+        val capturer = cameraAudioCapturer
+        cameraAudioCapturer = null
+        try {
+            oldRoom?.localParticipant?.let { participant ->
+                val track = participant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+                track?.setAudioBufferCallback(null)
+            }
+        } catch (_: Exception) { }
+        try { capturer?.releaseAudioResources() } catch (_: Exception) { }
+        if (oldRoom != null) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try { oldRoom.localParticipant.setMicrophoneEnabled(false) } catch (_: Exception) { }
+                try { oldRoom.disconnect() } catch (_: Exception) { }
+                try { oldRoom.release() } catch (_: Exception) { }
+            }
         }
     }
 
@@ -607,6 +631,15 @@ class RemoteCameraService : Service() {
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
             .putBoolean("remote_camera_armed", false).apply()
         scope.launch {
+            // Fully stop the dedicated camera-audio publisher before shutting down
+            // the standby service. Do not leave a microphone capture session alive.
+            stopCameraAudio()
+            try { projectionCallback?.let { mediaProjection?.unregisterCallback(it) } } catch (_: Exception) { }
+            projectionCallback = null
+            try { mediaProjection?.stop() } catch (_: Exception) { }
+            mediaProjection = null
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                .putBoolean("remote_camera_audio_consent", false).apply()
             val participant = room?.localParticipant
             try { participant?.setMicrophoneEnabled(false) } catch (_: Exception) { }
             val track = cameraTrack
@@ -701,8 +734,8 @@ class RemoteCameraService : Service() {
 
         reconnectJob?.cancel()
         roomEventsJob?.cancel()
+        stopCameraAudioDuringDestroy()
         scope.cancel()
-        stopCameraAudio()
         try { projectionCallback?.let { mediaProjection?.unregisterCallback(it) } } catch (_: Exception) { }
         projectionCallback = null
         try { mediaProjection?.stop() } catch (_: Exception) { }
