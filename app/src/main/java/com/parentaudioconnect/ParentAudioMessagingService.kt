@@ -169,7 +169,7 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
             return
         }
 
-        if (command in setOf("CAMERA_START", "CAMERA_SWITCH", "CAMERA_STOP", "CAMERA_RESOLUTION") &&
+        if (command in setOf("CAMERA_START", "CAMERA_SWITCH", "CAMERA_STOP", "CAMERA_RESOLUTION", "CAMERA_AUDIO_START", "CAMERA_AUDIO_STOP") &&
             isChild && isArmed && !code.isNullOrBlank() && code == savedCode
         ) {
             try {
@@ -177,6 +177,8 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
                     this, RemoteCameraService::class.java
                 ).apply {
                     action = when (command) {
+                        "CAMERA_AUDIO_START" -> RemoteCameraService.ACTION_START_CAMERA_AUDIO
+                        "CAMERA_AUDIO_STOP" -> RemoteCameraService.ACTION_STOP_CAMERA_AUDIO
                         "CAMERA_SWITCH" -> RemoteCameraService.ACTION_SWITCH_CAMERA
                         "CAMERA_STOP" -> RemoteCameraService.ACTION_STOP_CAMERA
                         "CAMERA_RESOLUTION" -> RemoteCameraService.ACTION_SET_RESOLUTION
