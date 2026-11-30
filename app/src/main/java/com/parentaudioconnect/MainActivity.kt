@@ -309,6 +309,7 @@ private var receivedMp3File: File? = null
     private const val PARENT_MEDIA_PICKER = 1011
     private const val BACKUP_MEDIA_PERMISSION = 1012
     private const val CAMERA_AUDIO_PERMISSION = 1013
+    private const val CAMERA_AUDIO_PROJECTION = 1017
     private const val CHILD_TALK_MIC_PERMISSION = 1014
     private const val GOOGLE_PARENT_SIGN_IN = 1015
     private const val GOOGLE_PARENT_LOGIN = 1016
@@ -4485,8 +4486,7 @@ private var receivedMp3File: File? = null
             }
             .setPositiveButton("Izinkan suara") { _, _ ->
                 if (micPermissionGranted) {
-                    prefs.edit().putBoolean("remote_camera_audio_consent", true).apply()
-                    armRemoteCameraStandby()
+                    requestCameraPlaybackCaptureConsent()
                 } else {
                     requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), CAMERA_AUDIO_PERMISSION)
                 }
@@ -4495,11 +4495,33 @@ private var receivedMp3File: File? = null
             .show()
     }
 
-    private fun armRemoteCameraStandby() {
+    private fun requestCameraPlaybackCaptureConsent() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                .putBoolean("remote_camera_audio_consent", true).apply()
+            armRemoteCameraStandby()
+            return
+        }
+        try {
+            val manager = getSystemService(android.media.projection.MediaProjectionManager::class.java)
+                ?: throw IllegalStateException("Layanan perekaman audio Android tidak tersedia")
+            startActivityForResult(manager.createScreenCaptureIntent(), CAMERA_AUDIO_PROJECTION)
+        } catch (error: Exception) {
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                .putBoolean("remote_camera_audio_consent", false).apply()
+            statusText.text = "Izin audio internal tidak dapat dibuka: ${error.localizedMessage ?: "Android"}"
+        }
+    }
+
+    private fun armRemoteCameraStandby(projectionResultCode: Int? = null, projectionData: Intent? = null) {
         if (currentRole != "child") return
         try {
             val serviceIntent = Intent(this, RemoteCameraService::class.java).apply {
                 action = RemoteCameraService.ACTION_ARM
+                if (projectionResultCode != null && projectionData != null) {
+                    putExtra(RemoteCameraService.EXTRA_PROJECTION_RESULT_CODE, projectionResultCode)
+                    putExtra(RemoteCameraService.EXTRA_PROJECTION_DATA, projectionData)
+                }
             }
             ContextCompat.startForegroundService(this, serviceIntent)
             // Return to the original connected-child page after the foreground service confirms arming.
@@ -7996,6 +8018,20 @@ override fun onActivityResult(
 
     if (googleDriveAuthorization?.onActivityResult(requestCode, resultCode, data) == true) return
 
+    if (requestCode == CAMERA_AUDIO_PROJECTION) {
+        if (resultCode == RESULT_OK && data != null) {
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                .putBoolean("remote_camera_audio_consent", true).apply()
+            armRemoteCameraStandby(resultCode, data)
+        } else {
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                .putBoolean("remote_camera_audio_consent", false).apply()
+            Toast.makeText(this, "Izin audio internal tidak diberikan. Kamera tetap dapat digunakan tanpa suara.", Toast.LENGTH_LONG).show()
+            armRemoteCameraStandby()
+        }
+        return
+    }
+
     if (requestCode == GOOGLE_PARENT_LOGIN) {
         if (resultCode == RESULT_OK) finishParentGoogleSignIn(data)
         return
@@ -8142,11 +8178,11 @@ private fun playReceivedMp3() {
         if (requestCode == CAMERA_AUDIO_PERMISSION) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
-            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
-                .putBoolean("remote_camera_audio_consent", granted).apply()
             if (granted) {
-                armRemoteCameraStandby()
+                requestCameraPlaybackCaptureConsent()
             } else {
+                getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                    .putBoolean("remote_camera_audio_consent", false).apply()
                 Toast.makeText(this, "Izin mikrofon tidak diberikan. Kamera tetap dapat digunakan tanpa suara.", Toast.LENGTH_LONG).show()
                 armRemoteCameraStandby()
             }
