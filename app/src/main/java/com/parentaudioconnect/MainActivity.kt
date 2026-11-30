@@ -2566,7 +2566,7 @@ private var receivedMp3File: File? = null
             gravity = Gravity.CENTER
         })
         profile.addView(TextView(this).apply {
-            text = childPresence(code).first + "\\n" + childLastSeen(code)
+            text = childPresence(code).first + "\n" + childLastSeen(code)
             textSize = 10.5f
             setTextColor(Color.rgb(108, 129, 115))
             gravity = Gravity.CENTER
@@ -2646,6 +2646,7 @@ private var receivedMp3File: File? = null
     }
 
     private fun showChildAvatarPicker(code: String) {
+        var pickerDialog: AlertDialog? = null
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(4))
@@ -2672,12 +2673,15 @@ private var receivedMp3File: File? = null
                         setMargins(dp(5), dp(5), dp(5), dp(5))
                     }
                     contentDescription = "Avatar " + (index + 1)
-                    setOnClickListener { saveChildAvatar(code, index) }
+                    setOnClickListener {
+                        saveChildAvatar(code, index)
+                        pickerDialog?.dismiss()
+                    }
                 })
             }
             grid.addView(row)
         }
-        AlertDialog.Builder(this).setTitle("Pilih Avatar Anak").setView(grid)
+        pickerDialog = AlertDialog.Builder(this).setTitle("Pilih Avatar Anak").setView(grid)
             .setNegativeButton("Tutup", null).show()
     }
 
