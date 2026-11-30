@@ -62,8 +62,8 @@ class CameraViewerActivity : Activity() {
     private var rendererInitAttempted = false
     private lateinit var status: TextView
     private var code: String = ""
-    private var facing = "back"
-    private var selectedResolution = "720"
+    private var facing = "front"
+    private var selectedResolution = "360"
     private var resolutionSpinnerInitialized = false
     private var stopping = false
     private var audioMuted = true
@@ -124,7 +124,7 @@ class CameraViewerActivity : Activity() {
         }
         val resolutionSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@CameraViewerActivity, android.R.layout.simple_spinner_item, arrayOf("240p", "360p", "480p", "540p", "720p")).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-            setSelection(4)
+            setSelection(1)
             minimumWidth = dp(88)
             setPadding(dp(6), 0, dp(6), 0)
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
@@ -310,7 +310,7 @@ class CameraViewerActivity : Activity() {
                 }
                 room = activeRoom
                 status.text = "Server disamakan • meminta kamera HP anak…"
-                sendCameraCommand("start", "back", closeAfter = false)
+                sendCameraCommand("start", "front", closeAfter = false)
             } catch (error: Exception) {
                 // LiveKitFailover releases failed candidate rooms, but clear the
                 // activity reference too so the retry guard does not mistake a
