@@ -417,7 +417,7 @@ class RemoteCameraService : Service() {
         if (response.optString("role") != "child") {
             throw IllegalStateException("Server menolak jalur audio kamera")
         }
-        val connection = LiveCameraFailover.connectWithServer(
+        val connection = LiveKitFailover.connectWithServer(
             response = response,
             createRoom = { LiveKit.create(applicationContext) },
             prepareRoom = { candidateRoom -> cameraAudioRoom = candidateRoom }
