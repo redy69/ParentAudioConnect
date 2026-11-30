@@ -70,9 +70,9 @@ class RemoteCameraService : Service() {
     private var roomEventsJob: Job? = null
     private var reconnectJob: Job? = null
     private var pendingCameraRequestId: String? = null
-    private var pendingCameraFacing: String = "back"
-    @Volatile private var cameraFacing: String = "back"
-    @Volatile private var cameraResolution: String = "720"
+    private var pendingCameraFacing: String = "front"
+    @Volatile private var cameraFacing: String = "front"
+    @Volatile private var cameraResolution: String = "360"
     @Volatile private var connecting = false
     @Volatile private var preferredServerId: String? = null
     @Volatile private var activeServerId: String? = null
@@ -89,7 +89,7 @@ class RemoteCameraService : Service() {
                 preferredServerId = intent.getStringExtra(EXTRA_SERVER_ID)?.takeIf { it.isNotBlank() }
                 if (isArmed()) {
                     val requestId = intent.getStringExtra(EXTRA_REQUEST_ID)
-                    val facing = intent.getStringExtra("facing") ?: "back"
+                    val facing = intent.getStringExtra("facing") ?: "front"
                     if (room != null && preferredServerId != null && activeServerId != preferredServerId) {
                         pendingCameraRequestId = requestId
                         pendingCameraFacing = facing
@@ -120,7 +120,7 @@ class RemoteCameraService : Service() {
             }
             ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan")
             ACTION_SWITCH_CAMERA -> switchCamera(intent.getStringExtra("facing") ?: "back")
-            ACTION_SET_RESOLUTION -> setCameraResolution(intent.getStringExtra("resolution") ?: "720")
+            ACTION_SET_RESOLUTION -> setCameraResolution(intent.getStringExtra("resolution") ?: "360")
             ACTION_REVOKE_AUDIO -> revokeCameraAudioConsent()
             ACTION_DISARM -> disarm()
             else -> {
@@ -368,7 +368,7 @@ class RemoteCameraService : Service() {
     }
 
     private fun setCameraResolution(requested: String) {
-        val resolution = requested.takeIf { it in setOf("240", "360", "480", "540", "720") } ?: "720"
+        val resolution = requested.takeIf { it in setOf("240", "360", "480", "540", "720") } ?: "360"
         cameraResolution = resolution
         scope.launch {
             val activeRoom = room
