@@ -80,6 +80,7 @@ class RemoteCameraService : Service() {
     private var room: Room? = null
     private var cameraAudioRoom: Room? = null
     private var cameraAudioCapturer: ScreenAudioCapturer? = null
+    private var cameraAudioStartJob: Job? = null
     @Volatile private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var cameraTrack: LocalVideoTrack? = null
@@ -137,7 +138,11 @@ class RemoteCameraService : Service() {
             }
             ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan")
             ACTION_START_CAMERA_AUDIO -> startCameraAudioOnDemand()
-            ACTION_STOP_CAMERA_AUDIO -> scope.launch { stopCameraAudio(); updateNotification("Kamera aktif • audio dimatikan oleh orang tua") }
+            ACTION_STOP_CAMERA_AUDIO -> {
+                cameraAudioStartJob?.cancel()
+                cameraAudioStartJob = null
+                scope.launch { stopCameraAudio(); updateNotification("Kamera aktif • audio dimatikan oleh orang tua") }
+            }
             ACTION_SWITCH_CAMERA -> switchCamera(intent.getStringExtra("facing") ?: "back")
             ACTION_SET_RESOLUTION -> setCameraResolution(intent.getStringExtra("resolution") ?: "360")
             ACTION_REVOKE_AUDIO -> revokeCameraAudioConsent()
@@ -417,14 +422,19 @@ class RemoteCameraService : Service() {
             updateNotification("Kamera aktif • izin audio internal belum aktif")
             return
         }
-        scope.launch {
+        if (cameraAudioStartJob?.isActive == true) return
+        cameraAudioStartJob = scope.launch {
             try {
                 if (cameraAudioRoom != null) return@launch
                 startCameraAudio()
                 updateNotification("KAMERA + AUDIO AKTIF • suara HP dan sekitar dikirim")
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 stopCameraAudio()
                 updateNotification("Audio kamera gagal tersambung: ${error.localizedMessage ?: "coba lagi"}")
+            } finally {
+                cameraAudioStartJob = null
             }
         }
     }
@@ -618,6 +628,8 @@ class RemoteCameraService : Service() {
 
         cameraStopJob?.cancel()
         cameraStopJob = null
+        cameraAudioStartJob?.cancel()
+        cameraAudioStartJob = null
         scope.launch {
             stopCameraAudio()
             val participant = room?.localParticipant
