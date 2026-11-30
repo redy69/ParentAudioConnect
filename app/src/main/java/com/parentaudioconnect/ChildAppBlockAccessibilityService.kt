@@ -44,7 +44,6 @@ class ChildAppBlockAccessibilityService : AccessibilityService() {
         pairingListener = null
         boundPairingCode = code
         blockedUntilByPackage = emptyMap()
-        lastReportedActivityPackage = null
         pairingListener = FirebaseFirestore.getInstance()
             .collection("pairings").document(code)
             .addSnapshotListener { snapshot, error ->
@@ -98,7 +97,6 @@ class ChildAppBlockAccessibilityService : AccessibilityService() {
         pairingListener = null
         boundPairingCode = null
         blockedUntilByPackage = emptyMap()
-        lastReportedActivityPackage = null
         super.onDestroy()
     }
 }

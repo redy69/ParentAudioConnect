@@ -2071,10 +2071,6 @@ private var receivedMp3File: File? = null
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
         val issues = mutableListOf<String>()
 
-        if (prefs.getBoolean("child_usage_audit_enabled", false) &&
-            !AppUsageReporter.hasUsageAccess(this)
-        ) issues.add("Akses penggunaan aplikasi")
-
         if (prefs.getBoolean("child_location_sharing_enabled", false)) {
             val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
             val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
