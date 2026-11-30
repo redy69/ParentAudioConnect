@@ -149,9 +149,35 @@ class RemoteCameraService : Service() {
             return
         }
         try {
-            startCameraForeground()
-            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
-                .putBoolean("remote_camera_armed", true).apply()
+            val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+            val resultCode = intent?.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, Activity.RESULT_CANCELED)
+                ?: Activity.RESULT_CANCELED
+            val projectionData = if (Build.VERSION.SDK_INT >= 33) {
+                intent?.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent?.getParcelableExtra(EXTRA_PROJECTION_DATA)
+            }
+            if (hasCameraAudioConsent() && resultCode == Activity.RESULT_OK &&
+                projectionData != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            ) {
+                val manager = getSystemService(MediaProjectionManager::class.java)
+                    ?: throw IllegalStateException("MediaProjection Android tidak tersedia")
+                mediaProjection = manager.getMediaProjection(resultCode, projectionData)
+                projectionCallback = object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        mediaProjection = null
+                        cameraAudioCapturer?.releaseAudioResources()
+                        cameraAudioCapturer = null
+                        prefs.edit().putBoolean("remote_camera_audio_consent", false).apply()
+                        updateNotification("Izin audio internal berakhir • aktifkan ulang dari HP anak")
+                    }
+                }.also { mediaProjection?.registerCallback(it, android.os.Handler(mainLooper)) }
+            } else {
+                prefs.edit().putBoolean("remote_camera_audio_consent", false).apply()
+            }
+            startCameraForeground(mediaProjection != null)
+            prefs.edit().putBoolean("remote_camera_armed", true).apply()
         } catch (error: Exception) {
             getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
                 .putBoolean("remote_camera_armed", false).apply()
@@ -181,7 +207,7 @@ class RemoteCameraService : Service() {
         }
     }
 
-    private fun startCameraForeground() {
+    private fun startCameraForeground(withProjection: Boolean = false) {
         val notification = notification("Siaga kamera aktif • kamera belum menyala")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val cameraType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
@@ -189,8 +215,9 @@ class RemoteCameraService : Service() {
                 .getBoolean("remote_camera_audio_consent", false)
             val micGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
-            val serviceTypes = if (audioConsent && micGranted) {
-                cameraType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            val serviceTypes = if (audioConsent && micGranted && withProjection) {
+                cameraType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             } else cameraType
             startForeground(NOTIFICATION_ID, notification, serviceTypes)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
