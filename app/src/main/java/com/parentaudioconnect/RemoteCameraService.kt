@@ -1,5 +1,6 @@
 package com.santethp
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,16 +10,20 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import androidx.core.app.NotificationCompat
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
 import io.livekit.android.LiveKit
+import io.livekit.android.audio.ScreenAudioCapturer
 import io.livekit.android.room.Room
 import io.livekit.android.events.collect
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalAudioTrackOptions
+import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.track.VideoPreset169
 import io.livekit.android.room.track.VideoPreset43
 import io.livekit.android.room.track.VideoEncoding
@@ -57,14 +62,21 @@ class RemoteCameraService : Service() {
         const val ACTION_DISARM = "com.santethp.camera.DISARM"
         const val EXTRA_REQUEST_ID = "request_id"
         const val EXTRA_SERVER_ID = "livekit_server_id"
+        const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
+        const val EXTRA_PROJECTION_DATA = "projection_data"
         private const val CHANNEL_ID = "remote_camera"
         private const val NOTIFICATION_ID = 4301
         private const val CAMERA_URL = "https://parent-audio-token.yudhis-r15.workers.dev/camera-token"
+        private const val CAMERA_AUDIO_URL = "https://parent-audio-token.yudhis-r15.workers.dev/camera-audio-token"
         private const val MAX_CAMERA_SESSION_MS = 10 * 60 * 1000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var room: Room? = null
+    private var cameraAudioRoom: Room? = null
+    private var cameraAudioCapturer: ScreenAudioCapturer? = null
+    @Volatile private var mediaProjection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
     private var cameraTrack: LocalVideoTrack? = null
     private var cameraStopJob: Job? = null
     private var roomEventsJob: Job? = null
@@ -84,7 +96,7 @@ class RemoteCameraService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_ARM -> armFromVisibleApp()
+            ACTION_ARM -> armFromVisibleApp(intent)
             ACTION_START_CAMERA -> {
                 preferredServerId = intent.getStringExtra(EXTRA_SERVER_ID)?.takeIf { it.isNotBlank() }
                 if (isArmed()) {
@@ -130,7 +142,7 @@ class RemoteCameraService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun armFromVisibleApp() {
+    private fun armFromVisibleApp(intent: Intent?) {
         if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             updateNotification("Izin kamera belum diberikan")
             stopSelf()
