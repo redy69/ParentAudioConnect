@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.ArrayAdapter
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import android.widget.Toast
 import com.google.firebase.auth.FirebaseAuth
 import com.google.android.gms.tasks.Task
@@ -132,7 +133,10 @@ class CameraViewerActivity : Activity() {
             ))
         }
         flashButton = Button(this).apply {
-            text = "⚡"
+            text = ""
+            val icon = ContextCompat.getDrawable(this@CameraViewerActivity, R.drawable.ic_santethp_flash)
+            icon?.setTint(Color.WHITE)
+            setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null)
             textSize = 21f
             isAllCaps = false
             setTextColor(Color.WHITE)
@@ -210,9 +214,21 @@ class CameraViewerActivity : Activity() {
             updateFlashControl()
             sendCameraCommand("switch", facing, closeAfter = false)
         }
-        microphoneAudioButton = createCameraControl("🎙 MIC OFF", Color.rgb(190, 42, 52)).apply { contentDescription = "Suara lingkungan" }
+        microphoneAudioButton = createCameraControl("MIC OFF", Color.rgb(190, 42, 52)).apply {
+            contentDescription = "Suara lingkungan"
+            val icon = ContextCompat.getDrawable(this@CameraViewerActivity, R.drawable.ic_santethp_mic)
+            icon?.setTint(Color.WHITE)
+            setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
+            compoundDrawablePadding = dp(3)
+        }
         microphoneAudioButton.setOnClickListener { setCameraAudioSource(internal = false, enabled = !microphoneAudioEnabled) }
-        internalAudioButton = createCameraControl("▣ INT OFF", Color.rgb(190, 42, 52)).apply { contentDescription = "Audio internal" }
+        internalAudioButton = createCameraControl("INT OFF", Color.rgb(190, 42, 52)).apply {
+            contentDescription = "Audio internal"
+            val icon = ContextCompat.getDrawable(this@CameraViewerActivity, R.drawable.ic_santethp_internal_audio)
+            icon?.setTint(Color.WHITE)
+            setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
+            compoundDrawablePadding = dp(3)
+        }
         internalAudioButton.setOnClickListener { setCameraAudioSource(internal = true, enabled = !internalAudioEnabled) }
         val stop = createCameraControl("HENTIKAN", Color.rgb(190, 42, 52))
         stop.setOnClickListener { confirmStopCamera() }
@@ -595,11 +611,11 @@ class CameraViewerActivity : Activity() {
     }
 
     private fun updateCameraAudioControls() {
-        microphoneAudioButton.text = if (microphoneAudioEnabled) "🎙 MIC ON" else "🎙 MIC OFF"
+        microphoneAudioButton.text = if (microphoneAudioEnabled) "MIC ON" else "MIC OFF"
         microphoneAudioButton.background = cameraControlBackground(
             if (microphoneAudioEnabled) Color.rgb(20, 122, 78) else Color.rgb(190, 42, 52)
         )
-        internalAudioButton.text = if (internalAudioEnabled) "▣ INT ON" else "▣ INT OFF"
+        internalAudioButton.text = if (internalAudioEnabled) "INT ON" else "INT OFF"
         internalAudioButton.background = cameraControlBackground(
             if (internalAudioEnabled) Color.rgb(20, 122, 78) else Color.rgb(190, 42, 52)
         )
