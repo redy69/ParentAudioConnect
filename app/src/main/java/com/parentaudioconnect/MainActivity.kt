@@ -2383,6 +2383,7 @@ private var receivedMp3File: File? = null
 
     private fun renderAccountSettingsHome() {
         val page = accountSettingsOverlay ?: return
+        accountSettingsDetailCode = null
         page.removeAllViews()
         page.addView(accountPageHeader("Pengaturan Akun") { closeParentAccountSettings() })
         val scroll = ScrollView(this).apply { clipToPadding = false }
