@@ -5,7 +5,11 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
+import androidx.lifecycle.LifecycleService
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import livekit.org.webrtc.CameraXHelper
+import livekit.org.webrtc.CameraXProvider
+import io.livekit.android.room.track.video.CameraCapturerUtils
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -58,7 +62,7 @@ import kotlin.coroutines.resumeWithException
  * FCM can activate the camera only while this already-running service is armed.
  * The camera automatically turns off after ten minutes.
  */
-class RemoteCameraService : Service() {
+class RemoteCameraService : LifecycleService() {
 
     companion object {
         const val ACTION_ARM = "com.santethp.camera.ARM"
@@ -98,6 +102,7 @@ class RemoteCameraService : Service() {
     @Volatile private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var cameraTrack: LocalVideoTrack? = null
+    private var cameraXProvider: CameraXProvider? = null
     private var cameraStopJob: Job? = null
     private var roomEventsJob: Job? = null
     private var reconnectJob: Job? = null
@@ -109,12 +114,23 @@ class RemoteCameraService : Service() {
     @Volatile private var preferredServerId: String? = null
     @Volatile private var activeServerId: String? = null
 
+    @OptIn(ExperimentalCamera2Interop::class)
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        try {
+            val provider = CameraXHelper.createCameraProvider(this)
+            if (provider.isSupported(applicationContext)) {
+                CameraCapturerUtils.registerCameraProvider(provider)
+                cameraXProvider = provider
+            }
+        } catch (_: Exception) {
+            // Keep LiveKit's built-in camera provider if CameraX is unavailable.
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             ACTION_ARM -> armFromVisibleApp(intent)
             ACTION_START_CAMERA -> {
@@ -901,6 +917,8 @@ class RemoteCameraService : Service() {
                 try { activeRoom.disconnect() } finally { activeRoom.release() }
             }
         }
+        cameraXProvider?.let { CameraCapturerUtils.unregisterCameraProvider(it) }
+        cameraXProvider = null
         super.onDestroy()
     }
 
