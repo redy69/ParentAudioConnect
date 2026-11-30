@@ -2578,11 +2578,6 @@ private var receivedMp3File: File? = null
         val actions = accountCard()
         actions.addView(accountActionRow("Ganti Nama", "Ubah nama tampilan perangkat anak", "UBAH") {
             promptRenameChild(code)
-            page.postDelayed({
-                if (accountSettingsOverlay != null && accountSettingsDetailCode == code) {
-                    renderAccountChildDeviceDetail(code)
-                }
-            }, 400)
         })
         actions.addView(accountActionRow("Ganti Avatar", "Pilih salah satu dari enam avatar", "PILIH") {
             showChildAvatarPicker(code)
@@ -4098,6 +4093,7 @@ private var receivedMp3File: File? = null
                         renamePromptedCodes.remove(code)
                         if (pendingPairingCode == code) pendingPairingCode = null
                         persistChildren()
+                        if (accountSettingsOverlay != null) closeParentAccountSettings()
 
                         val wasSelected = selectedChildCode == code
                         if (wasSelected && activeRoomCode == code) {
@@ -4127,7 +4123,6 @@ private var receivedMp3File: File? = null
                             }
                         }
                         Toast.makeText(this, "Perangkat $childName berhasil dilepas", Toast.LENGTH_LONG).show()
-                        if (accountSettingsOverlay != null) closeParentAccountSettings()
                     }
                     .addOnFailureListener { error ->
                         statusText.text = "Gagal melepaskan hubungan anak"
