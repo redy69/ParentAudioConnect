@@ -181,6 +181,21 @@ class CameraViewerActivity : Activity() {
         audioToggle.setOnClickListener {
             audioMuted = !audioMuted
             updateRemoteAudioOutput()
+            if (audioMuted) {
+                sendCameraCommand("audio_stop", facing, closeAfter = false)
+                disconnectCameraAudioRoom()
+                status.text = "Kamera aktif • audio dimatikan"
+            } else {
+                val serverId = cameraAudioServerId
+                if (serverId != null) {
+                    sendCameraCommand("audio_start", facing, closeAfter = false)
+                    val idTokenJob = scope.launch {
+                        val idToken = FirebaseAuth.getInstance().currentUser
+                            ?.getIdToken(false)?.awaitResult()?.token ?: return@launch
+                        connectToCameraAudioRoom(idToken, serverId)
+                    }
+                }
+            }
         }
         val stop = createCameraControl("HENTIKAN", Color.rgb(190, 42, 52))
         stop.setOnClickListener { confirmStopCamera() }
@@ -314,7 +329,6 @@ class CameraViewerActivity : Activity() {
                     postJson("$WORKER_BASE/select-server", selection)
                 }
                 cameraAudioServerId = liveKitConnection.serverId
-                connectToCameraAudioRoom(idToken, liveKitConnection.serverId)
                 room = activeRoom
                 status.text = "Server disamakan • meminta kamera HP anak…"
                 sendCameraCommand("start", "front", closeAfter = false)
@@ -335,7 +349,7 @@ class CameraViewerActivity : Activity() {
     }
 
     private fun connectToCameraAudioRoom(idToken: String, serverId: String) {
-        if (cameraAudioConnecting || isFinishing || isDestroyed) return
+        if (audioMuted || cameraAudioConnecting || isFinishing || isDestroyed) return
         cameraAudioConnecting = true
         cameraAudioReconnectJob?.cancel()
         cameraAudioReconnectJob = null
@@ -404,7 +418,7 @@ class CameraViewerActivity : Activity() {
                 runOnUiThread {
                     status.text = "Kamera terhubung • audio terpisah sedang menyambung ulang"
                 }
-                scheduleCameraAudioReconnect()
+                if (!audioMuted) scheduleCameraAudioReconnect()
             } finally {
                 cameraAudioConnecting = false
             }
@@ -412,14 +426,14 @@ class CameraViewerActivity : Activity() {
     }
 
     private fun scheduleCameraAudioReconnect() {
-        if (cameraAudioReconnectJob?.isActive == true || isFinishing || isDestroyed) return
+        if (audioMuted || cameraAudioReconnectJob?.isActive == true || isFinishing || isDestroyed) return
         val serverId = cameraAudioServerId ?: return
         cameraAudioReconnectJob = scope.launch {
             kotlinx.coroutines.delay(2500)
             while (cameraAudioConnecting && !isFinishing && !isDestroyed) {
                 kotlinx.coroutines.delay(400)
             }
-            if (!isFinishing && !isDestroyed && cameraAudioRoom == null) {
+            if (!audioMuted && !isFinishing && !isDestroyed && cameraAudioRoom == null) {
                 val idToken = FirebaseAuth.getInstance().currentUser
                     ?.getIdToken(false)?.awaitResult()?.token ?: return@launch
                 connectToCameraAudioRoom(idToken, serverId)
@@ -533,6 +547,21 @@ class CameraViewerActivity : Activity() {
             )
         } catch (_: Exception) {
             // Keep the camera session alive if the device restricts volume changes.
+        }
+    }
+
+    private fun disconnectCameraAudioRoom() {
+        cameraAudioReconnectJob?.cancel()
+        cameraAudioReconnectJob = null
+        cameraAudioEventsJob?.cancel()
+        cameraAudioEventsJob = null
+        val oldRoom = cameraAudioRoom
+        cameraAudioRoom = null
+        remoteAudioTracks.clear()
+        if (oldRoom != null) {
+            scope.launch(Dispatchers.IO) {
+                try { oldRoom.disconnect() } finally { oldRoom.release() }
+            }
         }
     }
 
