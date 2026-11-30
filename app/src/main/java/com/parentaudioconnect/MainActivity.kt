@@ -255,6 +255,9 @@ private lateinit var playMp3Button: Button
     private var pendingLocationStart = false
     private val parentOnlyViews = mutableListOf<View>()
     private var pendingPairingCode: String? = null
+    private var accountSettingsOverlay: LinearLayout? = null
+    private var accountSettingsDetailCode: String? = null
+    private val accountSettingsPreviousVisibility = linkedMapOf<View, Int>()
 
     private val childNames = linkedMapOf<String, String>()
     private val childConnected = linkedMapOf<String, Boolean>()
@@ -313,6 +316,7 @@ private var receivedMp3File: File? = null
     private const val CHILD_TALK_MIC_PERMISSION = 1014
     private const val GOOGLE_PARENT_SIGN_IN = 1015
     private const val GOOGLE_PARENT_LOGIN = 1016
+    private const val PARENT_ACCOUNT_AVATAR_PICKER = 1018
 }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -613,7 +617,7 @@ private var receivedMp3File: File? = null
         secondActionRow.addView(cameraLiveButton, LinearLayout.LayoutParams(actionParams))
         actionButtonsRow.addView(firstActionRow)
         addChildButton = ImageView(this).apply {
-            setImageResource(R.drawable.menu_add_icon)
+            setImageResource(R.drawable.account_add)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Tambah anak"
             minimumHeight = dp(54)
@@ -931,19 +935,18 @@ private var receivedMp3File: File? = null
                 setMargins(dp(3), 0, dp(3), 0)
             }
         }
-        val notificationsBellButton = AnimatedGifButton(R.raw.notification_icon)
-        notificationsBellButton.textSize = 19f
-        notificationsBellButton.minimumHeight = dp(42)
-        notificationsBellButton.minimumWidth = dp(42)
-        notificationsBellButton.setPadding(0, 0, 0, 0)
-        notificationsBellButton.gravity = Gravity.CENTER
-        notificationsBellButton.stateListAnimator = null
-        notificationsBellButton.contentDescription = "Lihat notifikasi HP anak"
-        notificationsBellButton.setTextColor(Color.rgb(42, 76, 145))
-        notificationsBellButton.background = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            cornerRadius = dp(15).toFloat()
-            setStroke(dp(1), Color.rgb(210, 223, 245))
+        val notificationsBellButton = ImageView(this).apply {
+            setImageResource(R.drawable.account_notif)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            minimumHeight = dp(42)
+            minimumWidth = dp(42)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            contentDescription = "Lihat notifikasi HP anak"
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), Color.rgb(210, 223, 245))
+            }
         }
         notificationBellContainer.addView(notificationsBellButton, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER))
         notificationBadge = TextView(this).apply {
@@ -968,12 +971,16 @@ private var receivedMp3File: File? = null
         ))
         notificationsBellButton.setOnClickListener { showChildNotificationsDialog() }
         childHeaderRow.addView(notificationBellContainer)
-        val parentAccountButton = createButton("⚙️").apply {
-            textSize = 18f
-            minHeight = dp(42)
-            minimumWidth = dp(42)
-            setPadding(0, 0, 0, 0)
-            contentDescription = "Akun Orang Tua"
+        val parentAccountButton = ImageView(this).apply {
+            setImageResource(R.drawable.account_settings)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Pengaturan Akun"
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), Color.rgb(190, 220, 202))
+            }
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { setMargins(dp(3), 0, dp(3), 0) }
             setOnClickListener { showParentAccountSettings() }
         }
