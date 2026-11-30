@@ -2256,7 +2256,7 @@ private var receivedMp3File: File? = null
                 accountSettingsPreviousVisibility[child] = child.visibility
                 child.visibility = View.GONE
             }
-            accountSettingsOverlay = LinearLayout(this).apply {
+            val settingsPage = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), dp(10), dp(12), dp(18))
                 background = GradientDrawable(
@@ -2265,7 +2265,8 @@ private var receivedMp3File: File? = null
                 )
                 minimumHeight = resources.displayMetrics.heightPixels
             }
-            rootLayout.addView(accountSettingsOverlay, LinearLayout.LayoutParams(
+            accountSettingsOverlay = settingsPage
+            rootLayout.addView(settingsPage, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ))
         }
