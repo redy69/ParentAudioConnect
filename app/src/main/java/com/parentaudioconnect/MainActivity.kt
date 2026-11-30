@@ -1897,6 +1897,11 @@ private var receivedMp3File: File? = null
 
     @Deprecated("Deprecated in Android API")
     override fun onBackPressed() {
+        if (accountSettingsOverlay?.parent != null) {
+            if (accountSettingsDetailCode != null) renderAccountSettingsHome()
+            else closeParentAccountSettings()
+            return
+        }
         if (isParentGalleryPageVisible()) {
             if (parentGalleryPreviewContent != null) {
                 parentGalleryPreviewContent?.let { parentGalleryPage?.removeView(it) }
@@ -3682,6 +3687,8 @@ private var receivedMp3File: File? = null
     }
 
     private fun updateSelectedChildButton() {
+        selectedChildCode?.let { selectedChildAvatar.setImageResource(getChildAvatarResource(it)) }
+            ?: selectedChildAvatar.setImageResource(R.drawable.menu_boy_icon)
         val name = selectedChildCode?.let { childNames[it] }
         val arrow = if (isChildrenPanelExpanded) "▴" else "▾"
         val presence = selectedChildCode?.let { childPresence(it) }
@@ -3934,7 +3941,7 @@ private var receivedMp3File: File? = null
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(0, dp(3), 0, dp(3)) }
             }
-            val phoneIcon = createMenuIconView(R.drawable.menu_boy_icon).apply {
+            val phoneIcon = createMenuIconView(getChildAvatarResource(code)).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
                     rightMargin = dp(8)
                 }
@@ -4062,6 +4069,9 @@ private var receivedMp3File: File? = null
                     childNames[code] = name
                     persistChildren()
                     renderChildrenList()
+                    if (accountSettingsOverlay != null && accountSettingsDetailCode == code) {
+                        renderAccountChildDeviceDetail(code)
+                    }
                 }
             }.show()
     }
@@ -4069,10 +4079,10 @@ private var receivedMp3File: File? = null
     private fun promptRemoveChild(code: String) {
         val childName = childNames[code] ?: "Anak"
         SantetHpDialogBuilder()
-            .setTitle("Lepaskan hubungan anak?")
-            .setMessage("Hubungan dengan $childName akan dihapus. Perangkat anak lain tidak akan terpengaruh.")
+            .setTitle("Lepas Perangkat?")
+            .setMessage("Perangkat $childName akan diputuskan dari akun yang terhubung. Perangkat anak lainnya tidak akan terpengaruh.")
             .setNegativeButton("Batal", null)
-            .setPositiveButton("Ya, lepaskan") { _, _ ->
+            .setPositiveButton("Lepas Perangkat") { _, _ ->
                 statusText.text = "Melepaskan hubungan dengan $childName..."
                 db.collection("pairings").document(code)
                     .delete()
@@ -4111,7 +4121,8 @@ private var receivedMp3File: File? = null
                                 statusText.text = "Hubungan dengan $childName berhasil dilepaskan."
                             }
                         }
-                        Toast.makeText(this, "Hubungan $childName berhasil dilepaskan", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Perangkat $childName berhasil dilepas", Toast.LENGTH_LONG).show()
+                        if (accountSettingsOverlay != null) closeParentAccountSettings()
                     }
                     .addOnFailureListener { error ->
                         statusText.text = "Gagal melepaskan hubungan anak"
@@ -8499,6 +8510,19 @@ override fun onActivityResult(
 
     if (requestCode == GOOGLE_PARENT_SIGN_IN) {
         if (resultCode == RESULT_OK) finishParentGoogleLink(data)
+        return
+    }
+
+    if (requestCode == PARENT_ACCOUNT_AVATAR_PICKER && resultCode == RESULT_OK) {
+        val uri = data?.data
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) { }
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                .putString("parent_account_avatar_uri", uri.toString()).apply()
+            if (accountSettingsOverlay != null) renderAccountSettingsHome()
+        }
         return
     }
 
