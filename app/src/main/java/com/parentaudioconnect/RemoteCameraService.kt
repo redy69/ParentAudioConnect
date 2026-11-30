@@ -22,6 +22,9 @@ import io.livekit.android.LiveKitOverrides
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.audio.ScreenAudioCapturer
+import io.livekit.android.audio.AudioBufferCallback
+import livekit.org.webrtc.getCameraX
+import java.nio.ByteBuffer
 import io.livekit.android.room.Room
 import io.livekit.android.events.collect
 import io.livekit.android.events.RoomEvent
@@ -65,6 +68,12 @@ class RemoteCameraService : Service() {
         const val ACTION_SET_RESOLUTION = "com.santethp.camera.RESOLUTION"
         const val ACTION_START_CAMERA_AUDIO = "com.santethp.camera.AUDIO_START"
         const val ACTION_STOP_CAMERA_AUDIO = "com.santethp.camera.AUDIO_STOP"
+        const val ACTION_CAMERA_MIC_ON = "com.santethp.camera.MIC_ON"
+        const val ACTION_CAMERA_MIC_OFF = "com.santethp.camera.MIC_OFF"
+        const val ACTION_CAMERA_INTERNAL_ON = "com.santethp.camera.INTERNAL_ON"
+        const val ACTION_CAMERA_INTERNAL_OFF = "com.santethp.camera.INTERNAL_OFF"
+        const val ACTION_CAMERA_TORCH_ON = "com.santethp.camera.TORCH_ON"
+        const val ACTION_CAMERA_TORCH_OFF = "com.santethp.camera.TORCH_OFF"
         const val ACTION_REVOKE_AUDIO = "com.santethp.camera.REVOKE_AUDIO"
         const val ACTION_DISARM = "com.santethp.camera.DISARM"
         const val EXTRA_REQUEST_ID = "request_id"
@@ -82,6 +91,9 @@ class RemoteCameraService : Service() {
     private var room: Room? = null
     private var cameraAudioRoom: Room? = null
     private var cameraAudioCapturer: ScreenAudioCapturer? = null
+    private var cameraAudioBufferCallback: AudioBufferCallback? = null
+    @Volatile private var cameraAudioMicEnabled = false
+    @Volatile private var cameraAudioInternalEnabled = false
     private var cameraAudioStartJob: Job? = null
     @Volatile private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -139,12 +151,24 @@ class RemoteCameraService : Service() {
                 }
             }
             ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan")
-            ACTION_START_CAMERA_AUDIO -> startCameraAudioOnDemand()
+            ACTION_START_CAMERA_AUDIO -> {
+                cameraAudioMicEnabled = true
+                cameraAudioInternalEnabled = true
+                startCameraAudioOnDemand()
+            }
             ACTION_STOP_CAMERA_AUDIO -> {
+                cameraAudioMicEnabled = false
+                cameraAudioInternalEnabled = false
                 cameraAudioStartJob?.cancel()
                 cameraAudioStartJob = null
                 scope.launch { stopCameraAudio(); updateNotification("Kamera aktif • audio dimatikan oleh orang tua") }
             }
+            ACTION_CAMERA_MIC_ON -> setCameraAudioSource(internal = false, enabled = true)
+            ACTION_CAMERA_MIC_OFF -> setCameraAudioSource(internal = false, enabled = false)
+            ACTION_CAMERA_INTERNAL_ON -> setCameraAudioSource(internal = true, enabled = true)
+            ACTION_CAMERA_INTERNAL_OFF -> setCameraAudioSource(internal = true, enabled = false)
+            ACTION_CAMERA_TORCH_ON -> setCameraTorch(true)
+            ACTION_CAMERA_TORCH_OFF -> setCameraTorch(false)
             ACTION_SWITCH_CAMERA -> switchCamera(intent.getStringExtra("facing") ?: "back")
             ACTION_SET_RESOLUTION -> setCameraResolution(intent.getStringExtra("resolution") ?: "360")
             ACTION_REVOKE_AUDIO -> revokeCameraAudioConsent()
@@ -416,20 +440,29 @@ class RemoteCameraService : Service() {
     }
 
     private fun startCameraAudioOnDemand() {
+        if (!cameraAudioMicEnabled && !cameraAudioInternalEnabled) {
+            scope.launch { stopCameraAudio() }
+            return
+        }
         if (cameraTrack == null) {
             updateNotification("Kamera aktif • audio menunggu kamera siap")
             return
         }
-        if (!hasCameraAudioConsent() || mediaProjection == null) {
-            updateNotification("Kamera aktif • izin audio internal belum aktif")
+        if (cameraAudioInternalEnabled && (!hasCameraAudioConsent() || mediaProjection == null)) {
+            updateNotification("Suara internal belum aktif • izinkan audio internal dari HP anak")
             return
         }
         if (cameraAudioStartJob?.isActive == true) return
         cameraAudioStartJob = scope.launch {
             try {
-                if (cameraAudioRoom != null) return@launch
+                if (cameraAudioRoom != null) {
+                    val activeTrack = cameraAudioRoom?.localParticipant
+                        ?.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+                    if (activeTrack != null) applyCameraAudioSources(activeTrack)
+                    return@launch
+                }
                 startCameraAudio()
-                updateNotification("KAMERA + AUDIO AKTIF • suara HP dan sekitar dikirim")
+                updateNotification("KAMERA AKTIF • audio sesuai pilihan orang tua")
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -442,7 +475,7 @@ class RemoteCameraService : Service() {
     }
 
     private suspend fun startCameraAudio() {
-        val projection = mediaProjection ?: throw IllegalStateException("Izin audio internal belum aktif")
+        val projection = mediaProjection
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
         val code = prefs.getString("pair_code", null)
             ?: throw IllegalStateException("Kode pasangan tidak ditemukan")
@@ -494,15 +527,89 @@ class RemoteCameraService : Service() {
         val audioTrack = activeAudioRoom.localParticipant
             .getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
             ?: throw IllegalStateException("Track audio kamera tidak tersedia")
-        val capturer = ScreenAudioCapturer(projection)
-        // Keep captured playback below the microphone level so nearby sounds remain audible.
-        // The SDK mixer adds this buffer to the live microphone track.
-        capturer.gain = 0.2f
-        cameraAudioCapturer = capturer
-        audioTrack.setAudioBufferCallback(capturer)
+        applyCameraAudioSources(audioTrack)
+    }
+
+    private fun setCameraAudioSource(internal: Boolean, enabled: Boolean) {
+        if (internal) cameraAudioInternalEnabled = enabled else cameraAudioMicEnabled = enabled
+        if (!cameraAudioMicEnabled && !cameraAudioInternalEnabled) {
+            cameraAudioStartJob?.cancel()
+            cameraAudioStartJob = null
+            scope.launch { stopCameraAudio(); updateNotification("Kamera aktif • kedua sumber audio dimatikan") }
+            return
+        }
+        if (cameraAudioInternalEnabled && (!hasCameraAudioConsent() || mediaProjection == null)) {
+            updateNotification("Izin audio internal belum aktif di HP anak")
+            return
+        }
+        if (cameraAudioRoom == null) {
+            startCameraAudioOnDemand()
+            return
+        }
+        scope.launch {
+            try {
+                val track = cameraAudioRoom?.localParticipant
+                    ?.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+                    ?: throw IllegalStateException("Track audio kamera tidak tersedia")
+                applyCameraAudioSources(track)
+                updateNotification("KAMERA AKTIF • audio internal ${if (cameraAudioInternalEnabled) "ON" else "OFF"}, mikrofon ${if (cameraAudioMicEnabled) "ON" else "OFF"}")
+            } catch (error: Exception) {
+                updateNotification("Gagal mengubah sumber audio: ${error.localizedMessage ?: "coba lagi"}")
+            }
+        }
+    }
+
+    private fun applyCameraAudioSources(audioTrack: LocalAudioTrack) {
+        if (cameraAudioInternalEnabled) {
+            val projection = mediaProjection ?: throw IllegalStateException("Izin audio internal belum aktif")
+            val capturer = cameraAudioCapturer ?: ScreenAudioCapturer(projection).also {
+                it.gain = 0.2f
+                cameraAudioCapturer = it
+            }
+            val callback = object : AudioBufferCallback {
+                override fun onBuffer(buffer: ByteBuffer, audioFormat: Int, channelCount: Int, sampleRate: Int, bytesRead: Int, captureTimeNs: Long): Long {
+                    if (!cameraAudioMicEnabled) {
+                        val zeroed = buffer.duplicate()
+                        zeroed.position(0)
+                        val count = bytesRead.coerceIn(0, zeroed.capacity())
+                        for (i in 0 until count) zeroed.put(i, 0)
+                    }
+                    return if (cameraAudioInternalEnabled) {
+                        capturer.onBuffer(buffer, audioFormat, channelCount, sampleRate, bytesRead, captureTimeNs)
+                    } else captureTimeNs
+                }
+            }
+            cameraAudioBufferCallback = callback
+            audioTrack.setAudioBufferCallback(callback)
+        } else {
+            audioTrack.setAudioBufferCallback(null)
+            cameraAudioBufferCallback = null
+            cameraAudioCapturer?.releaseAudioResources()
+            cameraAudioCapturer = null
+        }
+    }
+
+    private fun setCameraTorch(enabled: Boolean) {
+        val track = cameraTrack
+        if (track == null || cameraFacing != "back") {
+            updateNotification("Flash hanya tersedia saat kamera belakang aktif")
+            return
+        }
+        try {
+            val camera = track.capturer.getCameraX()?.value
+            if (camera == null || !camera.cameraInfo.hasFlashUnit()) {
+                updateNotification("Perangkat ini tidak mendukung flash kamera")
+                return
+            }
+            camera.cameraControl.enableTorch(enabled)
+        } catch (error: Exception) {
+            updateNotification("Flash tidak dapat diubah: ${error.localizedMessage ?: "tidak didukung"}")
+        }
     }
 
     private suspend fun stopCameraAudio() {
+        cameraAudioMicEnabled = false
+        cameraAudioInternalEnabled = false
         // Detach and release the playback capturer synchronously before disconnecting.
         // Previously the microphone disable/disconnect ran in a detached child coroutine,
         // which could be cancelled as the service was being destroyed.
@@ -510,6 +617,7 @@ class RemoteCameraService : Service() {
         cameraAudioRoom = null
         val capturer = cameraAudioCapturer
         cameraAudioCapturer = null
+        cameraAudioBufferCallback = null
         try {
             oldRoom?.localParticipant?.let { participant ->
                 val track = participant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
@@ -525,10 +633,13 @@ class RemoteCameraService : Service() {
     }
 
     private fun stopCameraAudioDuringDestroy() {
+        cameraAudioMicEnabled = false
+        cameraAudioInternalEnabled = false
         val oldRoom = cameraAudioRoom
         cameraAudioRoom = null
         val capturer = cameraAudioCapturer
         cameraAudioCapturer = null
+        cameraAudioBufferCallback = null
         try {
             oldRoom?.localParticipant?.let { participant ->
                 val track = participant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
