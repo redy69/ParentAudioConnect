@@ -12,12 +12,14 @@ import android.os.Build
 import android.os.IBinder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.media.MediaRecorder
 import androidx.core.app.NotificationCompat
 import com.google.android.gms.tasks.Task
 import com.google.firebase.auth.FirebaseAuth
 import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.audio.ScreenAudioCapturer
 import io.livekit.android.room.Room
@@ -457,15 +459,26 @@ class RemoteCameraService : Service() {
         val connection = LiveKitFailover.connectWithServer(
             response = response,
             createRoom = {
-                    LiveKit.create(
-                        appContext = applicationContext,
-                        overrides = LiveKitOverrides(
-                            // This publisher-only room must not request audio focus:
-                            // doing so can pause YouTube or other media on the child phone.
-                            audioOptions = AudioOptions(audioHandler = NoAudioHandler())
+                // Match FamilyLink's screen-audio room: keep device routing available,
+                // but never take audio focus away from YouTube or other media playback.
+                val cameraAudioHandler = AudioSwitchHandler(applicationContext).apply {
+                    manageAudioFocus = false
+                }
+                LiveKit.create(
+                    appContext = applicationContext,
+                    overrides = LiveKitOverrides(
+                        audioOptions = AudioOptions(
+                            audioHandler = cameraAudioHandler,
+                            javaAudioDeviceModuleCustomizer = { builder ->
+                                builder
+                                    .setAudioSource(MediaRecorder.AudioSource.MIC)
+                                    .setUseHardwareAcousticEchoCanceler(false)
+                                    .setUseHardwareNoiseSuppressor(false)
+                            }
                         )
                     )
-                },
+                )
+            },
             prepareRoom = { candidateRoom -> cameraAudioRoom = candidateRoom }
         )
         val activeAudioRoom = connection.room
