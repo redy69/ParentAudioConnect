@@ -158,12 +158,16 @@ class RemoteCameraService : Service() {
                 @Suppress("DEPRECATION")
                 intent?.getParcelableExtra(EXTRA_PROJECTION_DATA)
             }
-            if (hasCameraAudioConsent() && resultCode == Activity.RESULT_OK &&
+            val wantsProjection = hasCameraAudioConsent() && resultCode == Activity.RESULT_OK &&
                 projectionData != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-            ) {
+            // Android 14+ requires the mediaProjection foreground-service type to be active
+            // before the one-time consent token is exchanged for a MediaProjection instance.
+            startCameraForeground(wantsProjection)
+            if (wantsProjection) {
                 val manager = getSystemService(MediaProjectionManager::class.java)
                     ?: throw IllegalStateException("MediaProjection Android tidak tersedia")
-                mediaProjection = manager.getMediaProjection(resultCode, projectionData)
+                mediaProjection = manager.getMediaProjection(resultCode, projectionData!!)
+                    ?: throw IllegalStateException("Sesi audio internal Android tidak dapat dibuat")
                 projectionCallback = object : MediaProjection.Callback() {
                     override fun onStop() {
                         mediaProjection = null
@@ -176,7 +180,6 @@ class RemoteCameraService : Service() {
             } else {
                 prefs.edit().putBoolean("remote_camera_audio_consent", false).apply()
             }
-            startCameraForeground(mediaProjection != null)
             prefs.edit().putBoolean("remote_camera_armed", true).apply()
         } catch (error: Exception) {
             getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
