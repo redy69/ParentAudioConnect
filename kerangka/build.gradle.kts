@@ -95,6 +95,7 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("com.google.guava:listenablefuture:1.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.google.android.gms:play-services-auth:21.5.1")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
