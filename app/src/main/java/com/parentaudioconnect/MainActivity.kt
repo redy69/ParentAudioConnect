@@ -167,13 +167,20 @@ class MainActivity : Activity(), LifecycleOwner {
         mediaStatusHandler.removeCallbacks(mediaStatusRunnable)
         mediaStatusHandler.removeCallbacks(restoreTickerRunnable)
         animatedMediaStatus = null
+        // Reset marquee before setting the message so each notice starts at
+        // the right edge and travels left, instead of resuming mid-scroll.
+        statusText.isSelected = false
         statusText.setTextColor(Color.rgb(161, 54, 65))
-        statusText.text = shodiqAttributionMessage
         statusText.isSingleLine = true
         statusText.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
         statusText.marqueeRepeatLimit = -1
         statusText.setHorizontallyScrolling(true)
-        statusText.isSelected = true
+        statusText.text = shodiqAttributionMessage
+        statusText.post {
+            if (!isFinishing && !isDestroyed && statusText.text == shodiqAttributionMessage) {
+                statusText.isSelected = true
+            }
+        }
     }
 
     private fun showMediaTransferStatus(message: String, active: Boolean) {
@@ -193,7 +200,7 @@ class MainActivity : Activity(), LifecycleOwner {
                 animatedMediaStatus = null
                 statusText.isSingleLine = false
                 statusText.text = message
-                mediaStatusHandler.postDelayed(restoreTickerRunnable, 5_000L)
+                mediaStatusHandler.postDelayed(restoreTickerRunnable, 10_000L)
             }
         }
     }
