@@ -116,6 +116,7 @@ class Mp3TransferManager(
                     "File MP3 kosong"
                 }
 
+                onStatus("Mengirim MP3")
                 val result = room.localParticipant.sendFile(
                     temporaryFile,
                     StreamBytesOptions(
