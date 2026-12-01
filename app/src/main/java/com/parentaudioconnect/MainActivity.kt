@@ -145,8 +145,8 @@ class MainActivity : Activity(), LifecycleOwner {
     private val db = FirebaseFirestore.getInstance()
 
     private lateinit var statusText: TextView
-    private lateinit var mediaTransferStatusText: TextView
-    private lateinit var shodiqTickerText: TextView
+
+    private val shodiqAttributionMessage = "Aplikasi ini dikembangkan oleh SHODIQ. Gunakan aplikasi dengan bijak. Segala risiko menjadi tanggung jawab masing-masing pengguna. Butuh bantuan? Hubungi admin melalui tombol WhatsApp di bawah."
 
     // Animated ellipsis makes active MP3/photo-video transfers visibly busy
     // without changing the terminal success or failure messages.
@@ -157,23 +157,38 @@ class MainActivity : Activity(), LifecycleOwner {
         override fun run() {
             val message = animatedMediaStatus ?: return
             mediaStatusDotCount = (mediaStatusDotCount % 3) + 1
-            mediaTransferStatusText.text = message + ".".repeat(mediaStatusDotCount)
+            statusText.text = message + ".".repeat(mediaStatusDotCount)
             mediaStatusHandler.postDelayed(this, 450L)
         }
+    }
+
+    private fun showShodiqAttributionTicker() {
+        mediaStatusHandler.removeCallbacks(mediaStatusRunnable)
+        animatedMediaStatus = null
+        statusText.text = shodiqAttributionMessage
+        statusText.isSingleLine = true
+        statusText.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+        statusText.marqueeRepeatLimit = -1
+        statusText.setHorizontallyScrolling(true)
+        statusText.isSelected = true
     }
 
     private fun showMediaTransferStatus(message: String, active: Boolean) {
         runOnUiThread {
             mediaStatusHandler.removeCallbacks(mediaStatusRunnable)
+            statusText.isSelected = false
+            statusText.ellipsize = android.text.TextUtils.TruncateAt.END
+            statusText.setHorizontallyScrolling(false)
             if (active) {
+                statusText.isSingleLine = true
                 animatedMediaStatus = message.trimEnd('.', '…', ' ')
                 mediaStatusDotCount = 0
                 mediaStatusRunnable.run()
             } else {
                 animatedMediaStatus = null
-                mediaTransferStatusText.text = message
+                statusText.isSingleLine = false
+                statusText.text = message
             }
-            mediaTransferStatusText.visibility = View.VISIBLE
         }
     }
 
@@ -435,13 +450,18 @@ private var receivedMp3File: File? = null
         title.tag = "santethp_brand_header"
 
         statusText = TextView(this).apply {
-            text = "Memeriksa koneksi..."
+            text = shodiqAttributionMessage
             textSize = 13.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             letterSpacing = 0.01f
             setTextColor(Color.rgb(36, 69, 52))
             gravity = Gravity.CENTER_VERTICAL
             setLineSpacing(dp(2).toFloat(), 1f)
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            setHorizontallyScrolling(true)
+            isSelected = true
             setPadding(dp(12), dp(6), dp(12), dp(6))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -455,47 +475,6 @@ private var receivedMp3File: File? = null
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(0, dp(2), 0, dp(4)) }
-        }
-
-        mediaTransferStatusText = TextView(this).apply {
-            text = ""
-            textSize = 12.5f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(Color.rgb(24, 105, 63))
-            gravity = Gravity.CENTER_VERTICAL
-            includeFontPadding = false
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(238, 250, 242), Color.rgb(229, 246, 235))
-            ).apply {
-                cornerRadius = dp(13).toFloat()
-                setStroke(dp(1), Color.rgb(170, 218, 185))
-            }
-            minHeight = dp(38)
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 0, 0, dp(5)) }
-        }
-
-        shodiqTickerText = TextView(this).apply {
-            text = "Aplikasi ini dikembangkan oleh SHODIQ. Gunakan aplikasi dengan bijak. Segala risiko menjadi tanggung jawab masing-masing pengguna. Butuh bantuan? Hubungi admin melalui tombol WhatsApp di bawah."
-            textSize = 11.5f
-            setTextColor(Color.rgb(67, 101, 82))
-            gravity = Gravity.CENTER_VERTICAL
-            includeFontPadding = false
-            setPadding(dp(5), dp(5), dp(5), dp(5))
-            isSingleLine = true
-            ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
-            marqueeRepeatLimit = -1
-            setHorizontallyScrolling(true)
-            isFocusable = false
-            isFocusableInTouchMode = false
-            isSelected = true
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(30)
-            ).apply { setMargins(dp(2), dp(1), dp(2), dp(3)) }
         }
 
         connectionStatusText = TextView(this).apply {
@@ -1085,8 +1064,6 @@ private var receivedMp3File: File? = null
         parentOnlyViews.add(statusHeading)
         rootLayout.addView(statusText)
         parentOnlyViews.add(statusText)
-        rootLayout.addView(mediaTransferStatusText)
-        rootLayout.addView(shodiqTickerText)
         rootLayout.addView(pairingInstructionText)
         rootLayout.addView(codeText)
         rootLayout.addView(childAudioActivityText)
@@ -4734,7 +4711,7 @@ private var receivedMp3File: File? = null
             return
         }
 
-        statusText.text = "HP ${childNames[code] ?: "anak"} terhubung • audio belum diaktifkan"
+        showShodiqAttributionTicker()
         if (room != null || isConnecting) {
             activityScope.launch {
                 try {
@@ -7778,7 +7755,7 @@ private var receivedMp3File: File? = null
                             if (selectedChildCode == null) selectChild(code)
                             else {
                                 codeText.text = code
-                                statusText.text = "HP ${childNames[code] ?: "ANAK"} TERHUBUNG • AUDIO NONAKTIF"
+                                showShodiqAttributionTicker()
                             }
                         }
                         if (currentRole == "parent" &&
