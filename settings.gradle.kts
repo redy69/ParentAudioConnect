@@ -17,4 +17,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "SantetHP"
-include(":app")
+include(":app", ":kerangka")
