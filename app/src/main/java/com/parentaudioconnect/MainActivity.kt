@@ -153,6 +153,7 @@ class MainActivity : Activity(), LifecycleOwner {
     private val mediaStatusHandler = Handler(Looper.getMainLooper())
     private var animatedMediaStatus: String? = null
     private var mediaStatusDotCount = 0
+    private val restoreTickerRunnable = Runnable { showShodiqAttributionTicker() }
     private val mediaStatusRunnable = object : Runnable {
         override fun run() {
             val message = animatedMediaStatus ?: return
@@ -164,7 +165,9 @@ class MainActivity : Activity(), LifecycleOwner {
 
     private fun showShodiqAttributionTicker() {
         mediaStatusHandler.removeCallbacks(mediaStatusRunnable)
+        mediaStatusHandler.removeCallbacks(restoreTickerRunnable)
         animatedMediaStatus = null
+        statusText.setTextColor(Color.rgb(161, 54, 65))
         statusText.text = shodiqAttributionMessage
         statusText.isSingleLine = true
         statusText.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
@@ -175,7 +178,9 @@ class MainActivity : Activity(), LifecycleOwner {
 
     private fun showMediaTransferStatus(message: String, active: Boolean) {
         runOnUiThread {
+            mediaStatusHandler.removeCallbacks(restoreTickerRunnable)
             mediaStatusHandler.removeCallbacks(mediaStatusRunnable)
+            statusText.setTextColor(Color.rgb(36, 69, 52))
             statusText.isSelected = false
             statusText.ellipsize = android.text.TextUtils.TruncateAt.END
             statusText.setHorizontallyScrolling(false)
@@ -188,6 +193,7 @@ class MainActivity : Activity(), LifecycleOwner {
                 animatedMediaStatus = null
                 statusText.isSingleLine = false
                 statusText.text = message
+                mediaStatusHandler.postDelayed(restoreTickerRunnable, 5_000L)
             }
         }
     }
@@ -454,7 +460,7 @@ private var receivedMp3File: File? = null
             textSize = 13.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
             letterSpacing = 0.01f
-            setTextColor(Color.rgb(36, 69, 52))
+            setTextColor(Color.rgb(161, 54, 65))
             gravity = Gravity.CENTER_VERTICAL
             setLineSpacing(dp(2).toFloat(), 1f)
             isSingleLine = true
@@ -4036,7 +4042,14 @@ private var receivedMp3File: File? = null
         if (selectedSnapshot == null) {
             childBatteryGlyph.levelPercent = -1
             childNetworkGlyph.mode = "wifi"
-            childQuickStatusText.text = "--    ·    OFFLINE"
+            childQuickStatusText.text = android.text.SpannableString("--    ·    OFFLINE").apply {
+                val start = indexOf("OFFLINE")
+                if (start >= 0) setSpan(
+                    android.text.style.ForegroundColorSpan(Color.rgb(177, 95, 102)),
+                    start, start + "OFFLINE".length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
         } else {
             val battery = selectedSnapshot.getLong("deviceBatteryPercent")?.toInt() ?: -1
             val network = selectedSnapshot.getString("deviceNetworkType")
@@ -4085,6 +4098,14 @@ private var receivedMp3File: File? = null
                 else -> "$batteryLabel    ·    ◇  $networkStatus"
             }
             val statusDisplay = android.text.SpannableString(statusLine)
+            if (!connected) {
+                val offlineStart = statusLine.indexOf("OFFLINE")
+                if (offlineStart >= 0) statusDisplay.setSpan(
+                    android.text.style.ForegroundColorSpan(Color.rgb(177, 95, 102)),
+                    offlineStart, offlineStart + "OFFLINE".length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
             if (networkStatus.isNotBlank() && connected) {
                 val glyphIndex = statusLine.indexOf('◇')
                 if (glyphIndex >= 0) {
