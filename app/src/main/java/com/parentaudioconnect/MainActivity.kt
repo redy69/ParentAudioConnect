@@ -1222,6 +1222,14 @@ private var receivedMp3File: File? = null
         stickyHeader.addView(childHeaderRow, childHeaderRow.layoutParams)
         stickyHeader.addView(childQuickStatusText, childQuickStatusText.layoutParams)
 
+        // Keep the child selector dropdown beside its sticky-header trigger.
+        // If left in the scrolling dashboard, it is off-screen when expanded
+        // after the user has scrolled to the bottom.
+        rootLayout.removeView(childrenContainer)
+        stickyHeader.addView(childrenContainer, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
         val scrollView = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
