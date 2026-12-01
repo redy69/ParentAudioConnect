@@ -81,7 +81,7 @@ class ParentToChildMediaProtocol(
                             .put("data", Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP))
                         if (!sendWithRetry(frame, id)) throw IllegalStateException("Koneksi terputus saat mengirim file")
                         if (sent % (1024L * 1024L) < count || sent == sourceFile.length()) {
-                            onStatus("Mengirim ke HP anak: " +
+                            onStatus("Mengirim Galeri: " +
                                 android.text.format.Formatter.formatFileSize(app, sent) + " / " +
                                 android.text.format.Formatter.formatFileSize(app, sourceFile.length()))
                         }
@@ -92,7 +92,7 @@ class ParentToChildMediaProtocol(
                         .put("totalBytes", sourceFile.length()).put("sha256", hash), id)) {
                     throw IllegalStateException("Konfirmasi akhir gagal dikirim")
                 }
-                onStatus("File terkirim • menunggu HP anak menyimpan ke galeri")
+                onStatus("Mengirim Galeri • menunggu HP anak menyimpan file")
             } catch (error: Exception) {
                 Log.w(TAG, "Pengiriman media ke anak gagal", error)
                 send(JSONObject().put("type", "parent_send_error").put("transferId", id)
