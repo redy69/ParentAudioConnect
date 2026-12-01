@@ -425,6 +425,9 @@ private var receivedMp3File: File? = null
     private var isMicrophoneActive = false
     private var currentRole = ""
 
+    // Kerangka is a separate install that reuses only the child-side app flow.
+    private val isKerangkaBuild: Boolean get() = packageName == "com.kerangka"
+
     private val characters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
     private val workerUrl =
@@ -1672,6 +1675,11 @@ private var receivedMp3File: File? = null
         actionButtonsRow.visibility = View.GONE
         parentButton.visibility = View.VISIBLE
         childButton.visibility = View.VISIBLE
+        if (isKerangkaBuild) {
+            roleIntroText.text = "Aplikasi Kerangka khusus perangkat anak. Hubungkan menggunakan kode dari HP orang tua."
+            parentButton.visibility = View.GONE
+            childButton.text = "HUBUNGKAN DENGAN ORANG TUA"
+        }
         selectedChildButton.visibility = View.GONE
         connectionStatusText.visibility = View.GONE
         updateInfoText.visibility = View.GONE
@@ -2228,6 +2236,7 @@ private var receivedMp3File: File? = null
     }
 
     private fun showParentDashboard() {
+        if (isKerangkaBuild) return
         if (mapsPageOverlay?.parent != null) restoreMapsPageToDashboard()
         rootLayout.findViewWithTag<View>("santethp_brand_header")?.visibility = View.VISIBLE
         requestParentNotificationPermission()
@@ -2379,8 +2388,8 @@ private var receivedMp3File: File? = null
             "Pilih dan atur fitur yang ingin digunakan pada perangkat ini. Semua fitur opsional tetap nonaktif sampai disetujui dari HP anak."
         }
         statusText.visibility = View.VISIBLE
-        updateButton.visibility = View.VISIBLE
-        updateInfoText.visibility = View.VISIBLE
+        updateButton.visibility = if (isKerangkaBuild) View.GONE else View.VISIBLE
+        updateInfoText.visibility = if (isKerangkaBuild) View.GONE else View.VISIBLE
         updateButton.text = "PERIKSA PEMBARUAN APLIKASI"
         actionButtonsRow.visibility = View.GONE
         parentButton.visibility = View.GONE
@@ -3136,6 +3145,7 @@ private var receivedMp3File: File? = null
     }
 
     private fun startParentGoogleSignIn() {
+        if (isKerangkaBuild) return
         val webClientIdResource = resources.getIdentifier("default_web_client_id", "string", packageName)
         if (webClientIdResource == 0) {
             Toast.makeText(this, "Konfigurasi Google belum tersedia", Toast.LENGTH_LONG).show()
@@ -3191,6 +3201,12 @@ private var receivedMp3File: File? = null
     }
 
     private fun activateParentAccount() {
+        if (isKerangkaBuild) {
+            auth.signOut()
+            currentRole = "child"
+            showCodeDialog()
+            return
+        }
         val user = auth.currentUser ?: return
         if (user.isAnonymous) {
             Toast.makeText(this, "Login Google belum selesai", Toast.LENGTH_LONG).show()
@@ -4872,9 +4888,27 @@ private var receivedMp3File: File? = null
 
     private fun restoreSavedPairing() {
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        val storedRole = prefs.getString("pair_role", null)
+
+        // Kerangka never restores or exposes the parent role. A fresh install or
+        // incomplete local pairing goes directly to the child pairing dialog.
+        if (isKerangkaBuild) {
+            currentRole = "child"
+            val childCode = prefs.getString("pair_code", null)
+            if (storedRole != "child" || childCode.isNullOrBlank()) {
+                prefs.edit()
+                    .putString("pair_role", "child")
+                    .remove("pair_code")
+                    .apply()
+                showCodeDialog()
+                return
+            }
+        }
+
         val role = prefs.getString("pair_role", null) ?: return
         currentRole = role
         if (role == "parent") {
+            if (isKerangkaBuild) return
             if (auth.currentUser?.isAnonymous == false) {
                 restoreParentChildrenFromFirebase()
                 return
@@ -4899,7 +4933,6 @@ private var receivedMp3File: File? = null
             verifyChildPairingBeforeShowing(code)
         }
     }
-
 
 
     private fun updateChildLocationPanel() {
