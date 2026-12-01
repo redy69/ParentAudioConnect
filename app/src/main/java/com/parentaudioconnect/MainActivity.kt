@@ -146,6 +146,7 @@ class MainActivity : Activity(), LifecycleOwner {
 
     private lateinit var statusText: TextView
     private lateinit var mediaTransferStatusText: TextView
+    private lateinit var shodiqTickerText: TextView
 
     // Animated ellipsis makes active MP3/photo-video transfers visibly busy
     // without changing the terminal success or failure messages.
@@ -476,6 +477,25 @@ private var receivedMp3File: File? = null
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(0, 0, 0, dp(5)) }
+        }
+
+        shodiqTickerText = TextView(this).apply {
+            text = "Aplikasi ini dikembangkan oleh SHODIQ. Gunakan aplikasi dengan bijak. Segala risiko menjadi tanggung jawab masing-masing pengguna. Butuh bantuan? Hubungi admin melalui tombol WhatsApp di bawah."
+            textSize = 11.5f
+            setTextColor(Color.rgb(67, 101, 82))
+            gravity = Gravity.CENTER_VERTICAL
+            includeFontPadding = false
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            setHorizontallyScrolling(true)
+            isFocusable = false
+            isFocusableInTouchMode = false
+            isSelected = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(30)
+            ).apply { setMargins(dp(2), dp(1), dp(2), dp(3)) }
         }
 
         connectionStatusText = TextView(this).apply {
@@ -1066,6 +1086,7 @@ private var receivedMp3File: File? = null
         rootLayout.addView(statusText)
         parentOnlyViews.add(statusText)
         rootLayout.addView(mediaTransferStatusText)
+        rootLayout.addView(shodiqTickerText)
         rootLayout.addView(pairingInstructionText)
         rootLayout.addView(codeText)
         rootLayout.addView(childAudioActivityText)
