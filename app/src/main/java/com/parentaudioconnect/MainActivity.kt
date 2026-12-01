@@ -145,6 +145,7 @@ class MainActivity : Activity(), LifecycleOwner {
     private val db = FirebaseFirestore.getInstance()
 
     private lateinit var statusText: TextView
+    private lateinit var mediaTransferStatusText: TextView
 
     // Animated ellipsis makes active MP3/photo-video transfers visibly busy
     // without changing the terminal success or failure messages.
@@ -155,7 +156,7 @@ class MainActivity : Activity(), LifecycleOwner {
         override fun run() {
             val message = animatedMediaStatus ?: return
             mediaStatusDotCount = (mediaStatusDotCount % 3) + 1
-            statusText.text = message + ".".repeat(mediaStatusDotCount)
+            mediaTransferStatusText.text = message + ".".repeat(mediaStatusDotCount)
             mediaStatusHandler.postDelayed(this, 450L)
         }
     }
@@ -169,8 +170,9 @@ class MainActivity : Activity(), LifecycleOwner {
                 mediaStatusRunnable.run()
             } else {
                 animatedMediaStatus = null
-                statusText.text = message
+                mediaTransferStatusText.text = message
             }
+            mediaTransferStatusText.visibility = View.VISIBLE
         }
     }
 
@@ -452,6 +454,28 @@ private var receivedMp3File: File? = null
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(0, dp(2), 0, dp(4)) }
+        }
+
+        mediaTransferStatusText = TextView(this).apply {
+            text = ""
+            textSize = 12.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.rgb(24, 105, 63))
+            gravity = Gravity.CENTER_VERTICAL
+            includeFontPadding = false
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(238, 250, 242), Color.rgb(229, 246, 235))
+            ).apply {
+                cornerRadius = dp(13).toFloat()
+                setStroke(dp(1), Color.rgb(170, 218, 185))
+            }
+            minHeight = dp(38)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, 0, dp(5)) }
         }
 
         connectionStatusText = TextView(this).apply {
@@ -1041,6 +1065,7 @@ private var receivedMp3File: File? = null
         parentOnlyViews.add(statusHeading)
         rootLayout.addView(statusText)
         parentOnlyViews.add(statusText)
+        rootLayout.addView(mediaTransferStatusText)
         rootLayout.addView(pairingInstructionText)
         rootLayout.addView(codeText)
         rootLayout.addView(childAudioActivityText)
@@ -8883,10 +8908,10 @@ override fun onActivityResult(
             return
         }
 
-        statusText.text = "Menyiapkan koneksi untuk mengirim MP3..."
+        showMediaTransferStatus("Menyiapkan koneksi untuk mengirim MP3", active = true)
         requestRemoteAudio(code, "start") { sent, error ->
             if (!sent) {
-                statusText.text = "Gagal meminta koneksi audio: ${error ?: "koneksi"}"
+                showMediaTransferStatus("Gagal meminta koneksi audio: ${error ?: "koneksi"}", active = false)
                 return@requestRemoteAudio
             }
             val sendFile = {
@@ -8904,6 +8929,7 @@ override fun onActivityResult(
                     code,
                     onConnected = sendFile,
                     onFailure = { error ->
+                        showMediaTransferStatus("Gagal menyiapkan ruang MP3: $error", active = false)
                         stopRemoteAudioAfterSetupFailure(code, "Gagal menyiapkan ruang MP3: $error")
                     }
                 )
