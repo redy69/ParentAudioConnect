@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "510992503464",
+    "project_id": "parentaudioconnect",
+    "storage_bucket": "parentaudioconnect.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:510992503464:android:183bcc2d3f1df00727289d",
+        "android_client_info": {
+          "package_name": "com.kerangka"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "510992503464-o2h2vhte1saeg9gp4m5hcnkgabgo2qjp.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyArnd_Ejlu045Sgu_UYKaD0BLs3BtFLTDg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "510992503464-o2h2vhte1saeg9gp4m5hcnkgabgo2qjp.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
