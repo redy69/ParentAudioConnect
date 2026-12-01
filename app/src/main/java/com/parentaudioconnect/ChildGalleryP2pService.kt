@@ -77,7 +77,17 @@ class ChildGalleryP2pService : Service() {
             return START_NOT_STICKY
         }
 
-        startAsForeground()
+        // Some Android 16 custom ROMs may reject a foreground-service type
+        // at runtime even when the manifest declares it. Do not let that
+        // platform exception terminate the whole Kerangka process.
+        try {
+            startAsForeground()
+        } catch (error: Exception) {
+            Log.e(TAG, "Foreground service galeri ditolak oleh sistem; aplikasi tetap berjalan", error)
+            stopTransport()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         // Unlink stops the transport, but stopService() and a rapid re-pair can
         // overlap. If this service receives START for another pairing, tear down
         // every old listener/protocol before binding the new pairing code.
@@ -86,7 +96,20 @@ class ChildGalleryP2pService : Service() {
             stopTransport()
         }
         if (backupConsent) listenForBackupNetworkPolicy(code)
-        if (manager == null) startTransport(code)
+        try {
+            if (manager == null) startTransport(code)
+        } catch (error: Exception) {
+            Log.e(TAG, "Gagal menyiapkan transport galeri; layanan dihentikan dengan aman", error)
+            stopTransport()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (backupConsent) {
             backupNetworkHandler.removeCallbacks(backupNetworkRunnable)
             backupNetworkHandler.post(backupNetworkRunnable)
