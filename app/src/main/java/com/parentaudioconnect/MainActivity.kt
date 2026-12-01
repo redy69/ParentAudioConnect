@@ -26,6 +26,7 @@ import android.os.SystemClock
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -37,6 +38,7 @@ import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.ScrollView
+import android.widget.PopupWindow
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -258,6 +260,10 @@ private lateinit var playMp3Button: Button
     private val parentOnlyViews = mutableListOf<View>()
     private var pendingPairingCode: String? = null
     private var accountSettingsOverlay: LinearLayout? = null
+    private var stickyHeaderView: LinearLayout? = null
+    private var childHeaderAnchorView: View? = null
+    private var childrenPopupWindow: PopupWindow? = null
+    private var childrenPopupDimView: View? = null
     private var accountSettingsDetailCode: String? = null
     private val accountSettingsPreviousVisibility = linkedMapOf<View, Int>()
 
@@ -345,14 +351,8 @@ private var receivedMp3File: File? = null
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(15), dp(10), dp(15), dp(10))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(239, 252, 244), Color.rgb(220, 246, 229), Color.rgb(248, 255, 250))
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), Color.rgb(170, 222, 188))
-            }
-            elevation = dp(3).toFloat()
+            background = null
+            elevation = 0f
 
             val brandRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -387,15 +387,6 @@ private var receivedMp3File: File? = null
             })
             addView(brandRow)
 
-            addView(View(this@MainActivity).apply {
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(Color.argb(0, 36, 165, 85), Color.rgb(74, 190, 111), Color.argb(0, 36, 165, 85))
-                )
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)).apply {
-                    topMargin = dp(7)
-                }
-            })
         }
         title.tag = "santethp_brand_header"
 
@@ -1221,9 +1212,13 @@ private var receivedMp3File: File? = null
             insets
         }
         stickyHeader.tag = "santethp_sticky_header"
+        stickyHeaderView = stickyHeader
+        stickyHeader.clipChildren = true
+        stickyHeader.clipToPadding = true
         stickyHeader.addView(title, title.layoutParams)
         stickyHeader.addView(deviceSectionTitle, deviceSectionTitle.layoutParams)
         stickyHeader.addView(childHeaderRow, childHeaderRow.layoutParams)
+        childHeaderAnchorView = childHeaderRow
         stickyHeader.addView(childQuickStatusText, childQuickStatusText.layoutParams)
 
         // Keep the child selector dropdown beside its sticky-header trigger (always visible).
@@ -1242,22 +1237,40 @@ private var receivedMp3File: File? = null
                 cornerRadii = floatArrayOf(dp(30).toFloat(), dp(30).toFloat(), dp(30).toFloat(), dp(30).toFloat(), 0f, 0f, 0f, 0f)
             }
             clipToOutline = true
-            elevation = dp(5).toFloat()
+            elevation = 0f
             addView(rootLayout)
             setOnTouchListener(object : View.OnTouchListener {
                 private var startY = 0f
-                private var armed = false
+                private var dragging = false
                 override fun onTouch(view: View, event: android.view.MotionEvent): Boolean {
                     when (event.actionMasked) {
                         android.view.MotionEvent.ACTION_DOWN -> {
                             startY = event.rawY
-                            armed = scrollY <= 0
+                            dragging = scrollY <= 0
+                        }
+                        android.view.MotionEvent.ACTION_MOVE -> {
+                            val distance = event.rawY - startY
+                            if (dragging && scrollY <= 0 && distance > 0f) {
+                                parent?.requestDisallowInterceptTouchEvent(true)
+                                val pull = (distance * 0.48f).coerceAtMost(dp(112).toFloat())
+                                stickyHeader.translationY = pull
+                                translationY = pull
+                            }
                         }
                         android.view.MotionEvent.ACTION_UP -> {
-                            if (armed && scrollY <= 0 && event.rawY - startY > dp(88)) refreshParentDashboardFromGesture()
-                            armed = false
+                            val distance = event.rawY - startY
+                            if (dragging && scrollY <= 0 && distance > dp(72)) {
+                                refreshParentDashboardFromGesture()
+                            }
+                            stickyHeader.animate().translationY(0f).setDuration(230L).start()
+                            animate().translationY(0f).setDuration(230L).start()
+                            dragging = false
                         }
-                        android.view.MotionEvent.ACTION_CANCEL -> armed = false
+                        android.view.MotionEvent.ACTION_CANCEL -> {
+                            stickyHeader.animate().translationY(0f).setDuration(180L).start()
+                            animate().translationY(0f).setDuration(180L).start()
+                            dragging = false
+                        }
                     }
                     return false
                 }
@@ -1274,9 +1287,15 @@ private var receivedMp3File: File? = null
             ))
             addView(scrollView, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            ).apply { topMargin = -dp(15) })
+            ))
         }
         setContentView(screenLayout)
+        window.statusBarColor = Color.rgb(239, 252, 244)
+        window.navigationBarColor = Color.rgb(248, 253, 249)
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         ViewCompat.requestApplyInsets(stickyHeader)
         applyHeaderCustomization()
 
@@ -2811,66 +2830,106 @@ private var receivedMp3File: File? = null
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
         val host = findViewById<ViewGroup>(android.R.id.content) ?: return
         val sticky = host.findViewWithTag<LinearLayout>("santethp_sticky_header") ?: return
-        val title = sticky.findViewWithTag<LinearLayout>("santethp_brand_header") ?: return
         val brand = sticky.findViewWithTag<TextView>("santethp_brand_title")
         brand?.text = prefs.getString("header_custom_title", "lim45ekawan")
-        val textColor = prefs.getInt("header_custom_text_color", Color.rgb(13,91,53))
+        val textColor = prefs.getInt("header_custom_text_color", Color.rgb(13, 91, 53))
         brand?.setTextColor(textColor)
-        val color = prefs.getInt("header_custom_color", Color.rgb(239,252,244))
+        brand?.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        val color = prefs.getInt("header_custom_color", Color.rgb(239, 252, 244))
         var photoApplied = false
         val savedPhoto = prefs.getString("header_custom_photo_uri", null)
         if (!savedPhoto.isNullOrBlank()) {
             try {
-                val bitmap = contentResolver.openInputStream(Uri.parse(savedPhoto))?.use { BitmapFactory.decodeStream(it) }
+                val bitmap = contentResolver.openInputStream(Uri.parse(savedPhoto))?.use {
+                    BitmapFactory.decodeStream(it)
+                }
                 if (bitmap != null) {
-                    sticky.background = LayerDrawable(arrayOf(
-                        BitmapDrawable(resources, bitmap).apply { gravity = Gravity.FILL },
-                        GradientDrawable().apply { setColor(Color.argb(55,0,0,0)) }
-                    ))
+                    sticky.background = BitmapDrawable(resources, bitmap).apply {
+                        gravity = Gravity.FILL
+                    }
                     photoApplied = true
                 }
             } catch (_: Exception) { }
         }
-        if (!photoApplied) sticky.background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR, intArrayOf(color, Color.rgb(248,255,250))
-        )
-        title.background = if (photoApplied) null else GradientDrawable(
-            GradientDrawable.Orientation.TL_BR, intArrayOf(color, Color.rgb(220,246,229), Color.rgb(248,255,250))
-        ).apply { cornerRadius = dp(22).toFloat(); setStroke(dp(1), Color.rgb(170,222,188)) }
+        if (!photoApplied) {
+            sticky.background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(color, Color.rgb(248, 255, 250))
+            )
+        }
+        sticky.clipChildren = true
+        sticky.clipToPadding = true
+        sticky.findViewWithTag<View>("santethp_brand_header")?.background = null
+        sticky.findViewWithTag<View>("santethp_brand_header")?.elevation = 0f
         val boxColor = prefs.getInt("header_custom_box_color", Color.WHITE)
         val deviceBox = sticky.findViewWithTag<View>("santethp_child_identity_box")
         deviceBox?.background = if (prefs.getBoolean("header_hide_device_box", false)) null else GradientDrawable().apply {
-            setColor(boxColor); cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(105,90,145,108))
+            setColor(boxColor); cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(105, 90, 145, 108))
         }
         val wifiBox = sticky.findViewWithTag<View>("santethp_child_quick_status_box")
         wifiBox?.background = if (prefs.getBoolean("header_hide_wifi_box", false)) null else GradientDrawable().apply {
-            setColor(boxColor); cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(105,90,145,108))
+            setColor(boxColor); cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(105, 90, 145, 108))
         }
         childQuickStatusText.setTextColor(if (photoApplied) Color.WHITE else textColor)
+        window.statusBarColor = color
+        if (Build.VERSION.SDK_INT >= 23) {
+            val flags = window.decorView.systemUiVisibility
+            window.decorView.systemUiVisibility = if (Color.luminance(color) > 0.55f) {
+                flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            } else {
+                flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            }
+        }
+        window.navigationBarColor = Color.rgb(248, 253, 249)
     }
 
     private fun refreshParentDashboardFromGesture() {
         if (currentRole != "parent" || accountSettingsOverlay?.parent != null) return
-        Toast.makeText(this, "Memperbarui data perangkat…", Toast.LENGTH_SHORT).show()
+        statusText.text = "MEMPERBARUI DATA PERANGKAT…"
         lastRenderedChildrenSignature = null
-        renderChildrenList()
         updateSelectedChildButton()
-        val code = selectedChildCode ?: return
-        db.collection("pairings").document(code).get()
-            .addOnSuccessListener { snapshot ->
-                if (snapshot.exists()) {
-                    childSnapshots[code] = snapshot
-                    latestPairingSnapshot = snapshot
-                    renderChildAudioActivity(snapshot)
-                    renderChildDeviceStatus(snapshot)
-                    lastRenderedChildrenSignature = null
-                    renderChildrenList()
-                    updateSelectedChildButton()
+        val codes = childNames.keys.toList()
+        if (codes.isEmpty()) {
+            renderChildrenList()
+            statusText.text = "Dashboard sudah diperbarui"
+            return
+        }
+        var remaining = codes.size
+        var hadFailure = false
+        codes.forEach { code ->
+            db.collection("pairings").document(code).get()
+                .addOnSuccessListener { snapshot ->
+                    if (snapshot.exists()) {
+                        childSnapshots[code] = snapshot
+                        if (selectedChildCode == code) {
+                            latestPairingSnapshot = snapshot
+                            renderChildAudioActivity(snapshot)
+                            renderChildDeviceStatus(snapshot)
+                        }
+                    }
+                    remaining--
+                    if (remaining == 0) {
+                        lastRenderedChildrenSignature = null
+                        renderChildrenList()
+                        updateSelectedChildButton()
+                        statusText.text = if (hadFailure) {
+                            "Sebagian data diperbarui • sinkronisasi otomatis tetap aktif"
+                        } else {
+                            "Dashboard berhasil diperbarui"
+                        }
+                    }
                 }
-            }
-            .addOnFailureListener {
-                Toast.makeText(this, "Data belum dapat diperbarui. Sinkronisasi otomatis tetap aktif.", Toast.LENGTH_SHORT).show()
-            }
+                .addOnFailureListener {
+                    hadFailure = true
+                    remaining--
+                    if (remaining == 0) {
+                        lastRenderedChildrenSignature = null
+                        renderChildrenList()
+                        updateSelectedChildButton()
+                        statusText.text = "Sebagian data belum dapat diperbarui"
+                    }
+                }
+        }
     }
 
     private fun chooseParentAccountAvatar() {
@@ -4038,8 +4097,62 @@ private var receivedMp3File: File? = null
     }
 
     private fun toggleChildrenPanel() {
-        isChildrenPanelExpanded = !isChildrenPanelExpanded
-        childrenContainer.visibility = if (isChildrenPanelExpanded) View.VISIBLE else View.GONE
+        if (childrenPopupWindow?.isShowing == true) {
+            childrenPopupWindow?.dismiss()
+            return
+        }
+        val anchor = childHeaderAnchorView ?: return
+        val sticky = stickyHeaderView ?: return
+        renderChildrenList()
+        (childrenContainer.parent as? ViewGroup)?.removeView(childrenContainer)
+        childrenContainer.visibility = View.VISIBLE
+        val popupContent = ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(dp(1), dp(1), dp(1), dp(1))
+            addView(childrenContainer, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            background = ColorDrawable(Color.TRANSPARENT)
+        }
+        val host = findViewById<FrameLayout>(android.R.id.content)
+        val dim = View(this).apply {
+            setBackgroundColor(Color.argb(72, 17, 34, 25))
+            setOnClickListener { childrenPopupWindow?.dismiss() }
+        }
+        childrenPopupDimView = dim
+        host?.addView(dim, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        val popup = PopupWindow(
+            popupContent,
+            resources.displayMetrics.widthPixels - dp(24),
+            minOf(dp(430), (resources.displayMetrics.heightPixels * 0.58f).toInt()),
+            true
+        ).apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+            isClippingEnabled = true
+            elevation = dp(18).toFloat()
+            setOnDismissListener {
+                isChildrenPanelExpanded = false
+                childrenPopupWindow = null
+                childrenPopupDimView?.let { overlay ->
+                    (overlay.parent as? ViewGroup)?.removeView(overlay)
+                }
+                childrenPopupDimView = null
+                (childrenContainer.parent as? ViewGroup)?.removeView(childrenContainer)
+                childrenContainer.visibility = View.GONE
+                sticky.addView(childrenContainer, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+                updateSelectedChildButton()
+            }
+        }
+        childrenPopupWindow = popup
+        isChildrenPanelExpanded = true
+        popup.showAsDropDown(anchor, 0, dp(7), Gravity.START)
         updateSelectedChildButton()
     }
 
