@@ -940,11 +940,7 @@ private var receivedMp3File: File? = null
             setImageResource(R.drawable.account_notif)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Lihat notifikasi HP anak"
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), Color.rgb(210, 223, 245))
-            }
+            background = null
         }
         notificationBellContainer.addView(notificationsBellButton, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
         notificationBadge = TextView(this).apply {
@@ -974,7 +970,7 @@ private var receivedMp3File: File? = null
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Pengaturan Akun"
             background = null
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(42)).apply { setMargins(dp(3), 0, dp(3), 0) }
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { setMargins(dp(3), 0, dp(3), 0) }
             setPadding(0, 0, 0, 0)
             setOnClickListener { showParentAccountSettings() }
         }
@@ -3961,7 +3957,7 @@ private var receivedMp3File: File? = null
         val connected = presence.second
         val childLabel = if (name.isNullOrBlank()) "Pilih perangkat anak" else name
         val connectionLabel = presence.first
-        val childDisplay = android.text.SpannableString("$childLabel   $connectionLabel   $arrow")
+        val childDisplay = android.text.SpannableString("$childLabel   $arrow")
         val nameStart = 0
         val nameEnd = (nameStart + childLabel.length).coerceAtMost(childDisplay.length)
         childDisplay.setSpan(
@@ -3972,28 +3968,13 @@ private var receivedMp3File: File? = null
             android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
             nameStart, nameEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         )
-        val stateStart = childDisplay.indexOf(connectionLabel)
-        if (stateStart >= 0) {
-            childDisplay.setSpan(
-                android.text.style.ForegroundColorSpan(
-                    if (connected) Color.rgb(24, 132, 83) else Color.rgb(112, 122, 143)
-                ),
-                stateStart, stateStart + connectionLabel.length,
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-            childDisplay.setSpan(
-                android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
-                stateStart, stateStart + connectionLabel.length,
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-        }
         selectedChildButton.text = childDisplay
         watchSelectedChildNotificationCount()
         val selectedSnapshot = selectedChildCode?.let { childSnapshots[it] }
         if (selectedSnapshot == null) {
             childBatteryGlyph.levelPercent = -1
             childNetworkGlyph.mode = "wifi"
-            childQuickStatusText.text = "--    ·    Menunggu jaringan"
+            childQuickStatusText.text = "--    ·    OFFLINE"
         } else {
             val battery = selectedSnapshot.getLong("deviceBatteryPercent")?.toInt() ?: -1
             val network = selectedSnapshot.getString("deviceNetworkType")
@@ -4001,7 +3982,7 @@ private var receivedMp3File: File? = null
             val batteryLabel = if (battery in 0..100) "$battery%" else "--"
             childBatteryGlyph.levelPercent = battery
             childBatteryGlyph.isCharging = selectedSnapshot.getBoolean("deviceCharging") == true
-            val networkStatus = when {
+            val networkStatus = if (!connected) "OFFLINE" else when {
                 network.contains("wi-fi") || network.contains("wifi") -> {
                     childNetworkGlyph.mode = "wifi"
                     val ssid = selectedSnapshot.getString("deviceWifiSsid")
@@ -4042,7 +4023,7 @@ private var receivedMp3File: File? = null
                 "$batteryLabel    ·    ◇  $networkStatus"
             }
             val statusDisplay = android.text.SpannableString(statusLine)
-            if (networkStatus.isNotBlank()) {
+            if (networkStatus.isNotBlank() && connected) {
                 val glyphIndex = statusLine.indexOf('◇')
                 if (glyphIndex >= 0) {
                     val isWifi = network.contains("wi-fi") || network.contains("wifi")
@@ -4315,30 +4296,7 @@ private var receivedMp3File: File? = null
                     cornerRadius = dp(20).toFloat()
                 }
             })
-            val removeButton = Button(this).apply {
-                text = "Lepaskan"
-                textSize = 10.5f
-                isAllCaps = false
-                minHeight = dp(32)
-                setPadding(dp(7), 0, dp(7), 0)
-                setTextColor(Color.rgb(157, 54, 65))
-                setTypeface(null, android.graphics.Typeface.BOLD)
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.rgb(255, 250, 250), Color.rgb(255, 241, 242))
-                ).apply {
-                    cornerRadius = dp(11).toFloat()
-                    setStroke(dp(1), Color.rgb(232, 190, 195))
-                }
-                elevation = dp(1).toFloat()
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)
-                ).apply { leftMargin = dp(5) }
-                setOnClickListener { promptRemoveChild(code) }
-            }
-            row.addView(removeButton)
             row.setOnClickListener { selectChild(code) }
-            row.setOnLongClickListener { promptRenameChild(code); true }
             childrenContainer.addView(row)
         }
 
@@ -7737,10 +7695,6 @@ private var receivedMp3File: File? = null
                                 statusText.text = "HP ${childNames[code] ?: "ANAK"} TERHUBUNG • AUDIO NONAKTIF"
                             }
                         }
-                        if (!childNames[code].isNullOrBlank() &&
-                            childNames[code]?.startsWith("Anak ") == true &&
-                            renamePromptedCodes.add(code) && selectedChildCode == code
-                        ) promptRenameChild(code)
                         if (currentRole == "parent" &&
                             rootLayout.findViewWithTag<View>("santethp_maps_page")?.visibility != View.VISIBLE &&
                             rootLayout.findViewWithTag<View>("santethp_brand_header")?.visibility != View.VISIBLE
