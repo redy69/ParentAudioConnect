@@ -1222,7 +1222,7 @@ private var receivedMp3File: File? = null
         stickyHeader.addView(childHeaderRow, childHeaderRow.layoutParams)
         stickyHeader.addView(childQuickStatusText, childQuickStatusText.layoutParams)
 
-        // Keep the child selector dropdown beside its sticky-header trigger.
+        // Keep the child selector dropdown beside its sticky-header trigger (always visible).
         // If left in the scrolling dashboard, it is off-screen when expanded
         // after the user has scrolled to the bottom.
         rootLayout.removeView(childrenContainer)
