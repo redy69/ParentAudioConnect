@@ -616,13 +616,11 @@ private var receivedMp3File: File? = null
             setImageResource(R.drawable.account_add)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Tambah anak"
-            minimumHeight = dp(30)
-            minimumWidth = dp(30)
-            setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+            minimumHeight = dp(42)
+            minimumWidth = dp(42)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
                 setMargins(dp(3), 0, dp(3), 0)
-                width = dp(30)
-                height = dp(30)
             }
         }
         selectedChildAvatar = createMenuIconView(R.drawable.menu_boy_icon)
@@ -974,7 +972,7 @@ private var receivedMp3File: File? = null
             setPadding(0, 0, 0, 0)
             setOnClickListener { showParentAccountSettings() }
         }
-        parentAccountButton.setPadding(0, 0, 0, 0)
+        parentAccountButton.setPadding(dp(6), dp(6), dp(6), dp(6))
         parentAccountButton.scaleType = ImageView.ScaleType.FIT_CENTER
         childHeaderRow.addView(parentAccountButton)
         parentOnlyViews.add(parentAccountButton)
