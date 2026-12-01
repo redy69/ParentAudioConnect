@@ -4015,10 +4015,10 @@ private var receivedMp3File: File? = null
                     "Jaringan"
                 }
             }
-            val statusLine = if (networkStatus.isBlank()) {
-                batteryLabel
-            } else {
-                "$batteryLabel    ·    ◇  $networkStatus"
+            val statusLine = when {
+                !connected -> "$batteryLabel    ·    OFFLINE"
+                networkStatus.isBlank() -> batteryLabel
+                else -> "$batteryLabel    ·    ◇  $networkStatus"
             }
             val statusDisplay = android.text.SpannableString(statusLine)
             if (networkStatus.isNotBlank() && connected) {
