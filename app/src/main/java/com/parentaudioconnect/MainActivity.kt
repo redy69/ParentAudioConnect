@@ -145,6 +145,9 @@ class MainActivity : Activity(), LifecycleOwner {
     private val db = FirebaseFirestore.getInstance()
 
     private lateinit var statusText: TextView
+    private lateinit var statusTickerContainer: android.widget.FrameLayout
+    private var shodiqTickerAnimator: android.animation.ValueAnimator? = null
+    private var shodiqTickerRunning = false
 
     private val shodiqAttributionMessage = "Aplikasi ini dikembangkan oleh SHODIQ. Gunakan aplikasi dengan bijak. Segala risiko menjadi tanggung jawab masing-masing pengguna. Butuh bantuan? Hubungi admin melalui tombol WhatsApp di bawah."
 
@@ -163,22 +166,64 @@ class MainActivity : Activity(), LifecycleOwner {
         }
     }
 
+    private fun stopShodiqTicker() {
+        shodiqTickerAnimator?.cancel()
+        shodiqTickerAnimator = null
+        shodiqTickerRunning = false
+        if (::statusText.isInitialized) statusText.translationX = 0f
+    }
+
     private fun showShodiqAttributionTicker() {
         mediaStatusHandler.removeCallbacks(mediaStatusRunnable)
         mediaStatusHandler.removeCallbacks(restoreTickerRunnable)
         animatedMediaStatus = null
-        // Reset marquee before setting the message so each notice starts at
-        // the right edge and travels left, instead of resuming mid-scroll.
-        statusText.isSelected = false
+        // Ignore repeated status refreshes while the same sentence is already
+        // travelling; otherwise it would jump back to the beginning mid-cycle.
+        if (shodiqTickerRunning &&
+            statusText.text.toString() == shodiqAttributionMessage &&
+            shodiqTickerAnimator?.isRunning == true
+        ) return
+
+        stopShodiqTicker()
         statusText.setTextColor(Color.rgb(161, 54, 65))
         statusText.isSingleLine = true
-        statusText.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
-        statusText.marqueeRepeatLimit = -1
-        statusText.setHorizontallyScrolling(true)
+        statusText.ellipsize = android.text.TextUtils.TruncateAt.CLIP
+        statusText.setHorizontallyScrolling(false)
         statusText.text = shodiqAttributionMessage
-        statusText.post {
-            if (!isFinishing && !isDestroyed && statusText.text == shodiqAttributionMessage) {
-                statusText.isSelected = true
+        statusText.setPadding(dp(12), dp(6), dp(12), dp(6))
+        statusText.layoutParams = android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            Gravity.CENTER_VERTICAL
+        )
+        statusTickerContainer.post {
+            if (isFinishing || isDestroyed ||
+                statusText.text.toString() != shodiqAttributionMessage ||
+                statusTickerContainer.width <= 0
+            ) return@post
+
+            val textWidth = kotlin.math.ceil(statusText.paint.measureText(shodiqAttributionMessage)).toInt() + dp(24)
+            statusText.layoutParams = android.widget.FrameLayout.LayoutParams(
+                textWidth,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER_VERTICAL
+            )
+            val startX = statusTickerContainer.width.toFloat()
+            val endX = -textWidth.toFloat()
+            val distance = startX - endX
+            val pixelsPerSecond = dp(38).toFloat().coerceAtLeast(1f)
+            val duration = ((distance / pixelsPerSecond) * 1000L).toLong().coerceAtLeast(8_000L)
+
+            statusText.translationX = startX
+            shodiqTickerRunning = true
+            shodiqTickerAnimator = android.animation.ValueAnimator.ofFloat(startX, endX).apply {
+                this.duration = duration
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener { animation ->
+                    statusText.translationX = animation.animatedValue as Float
+                }
+                start()
             }
         }
     }
@@ -187,10 +232,17 @@ class MainActivity : Activity(), LifecycleOwner {
         runOnUiThread {
             mediaStatusHandler.removeCallbacks(restoreTickerRunnable)
             mediaStatusHandler.removeCallbacks(mediaStatusRunnable)
+            stopShodiqTicker()
             statusText.setTextColor(Color.rgb(36, 69, 52))
-            statusText.isSelected = false
             statusText.ellipsize = android.text.TextUtils.TruncateAt.END
             statusText.setHorizontallyScrolling(false)
+            statusText.translationX = 0f
+            statusText.setPadding(dp(12), dp(6), dp(12), dp(6))
+            statusText.layoutParams = android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_VERTICAL
+            )
             if (active) {
                 statusText.isSingleLine = true
                 animatedMediaStatus = message.trimEnd('.', '…', ' ')
@@ -487,8 +539,23 @@ private var receivedMp3File: File? = null
             minHeight = dp(42)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(2), 0, dp(4)) }
+            )
         }
+        statusTickerContainer = android.widget.FrameLayout(this).apply {
+            background = statusText.background
+            elevation = statusText.elevation
+            clipChildren = true
+            clipToPadding = true
+            minimumHeight = dp(42)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(2), 0, dp(4)) }
+            addView(statusText, android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42), Gravity.CENTER_VERTICAL
+            ))
+        }
+        statusText.background = null
+        statusText.elevation = 0f
 
         connectionStatusText = TextView(this).apply {
             text = "○ OFFLINE"
@@ -1075,8 +1142,8 @@ private var receivedMp3File: File? = null
         }
         rootLayout.addView(statusHeading)
         parentOnlyViews.add(statusHeading)
-        rootLayout.addView(statusText)
-        parentOnlyViews.add(statusText)
+        rootLayout.addView(statusTickerContainer)
+        parentOnlyViews.add(statusTickerContainer)
         rootLayout.addView(pairingInstructionText)
         rootLayout.addView(codeText)
         rootLayout.addView(childAudioActivityText)
