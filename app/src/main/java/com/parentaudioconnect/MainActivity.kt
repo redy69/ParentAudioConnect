@@ -620,10 +620,14 @@ private var receivedMp3File: File? = null
             setImageResource(R.drawable.account_add)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Tambah anak"
-            minimumHeight = dp(54)
-            minimumWidth = dp(54)
-            setPadding(dp(5), dp(5), dp(5), dp(5))
-            layoutParams = LinearLayout.LayoutParams(dp(54), dp(50)).apply { setMargins(dp(3), 0, dp(2), 0) }
+            minimumHeight = dp(30)
+            minimumWidth = dp(30)
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+                width = dp(30)
+                height = dp(30)
+            }
         }
         selectedChildAvatar = createMenuIconView(R.drawable.menu_boy_icon)
         selectedChildButton = createButton("Pilih anak  ▾")
@@ -938,9 +942,6 @@ private var receivedMp3File: File? = null
         val notificationsBellButton = ImageView(this).apply {
             setImageResource(R.drawable.account_notif)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            minimumHeight = dp(42)
-            minimumWidth = dp(42)
-            setPadding(dp(3), dp(3), dp(3), dp(3))
             contentDescription = "Lihat notifikasi HP anak"
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
@@ -948,7 +949,7 @@ private var receivedMp3File: File? = null
                 setStroke(dp(1), Color.rgb(210, 223, 245))
             }
         }
-        notificationBellContainer.addView(notificationsBellButton, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER))
+        notificationBellContainer.addView(notificationsBellButton, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
         notificationBadge = TextView(this).apply {
             textSize = 9.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -975,7 +976,6 @@ private var receivedMp3File: File? = null
             setImageResource(R.drawable.account_settings)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Pengaturan Akun"
-            setPadding(dp(4), dp(4), dp(4), dp(4))
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
                 cornerRadius = dp(15).toFloat()
@@ -984,6 +984,8 @@ private var receivedMp3File: File? = null
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { setMargins(dp(3), 0, dp(3), 0) }
             setOnClickListener { showParentAccountSettings() }
         }
+        parentAccountButton.setPadding(0, 0, 0, 0)
+        parentAccountButton.scaleType = ImageView.ScaleType.FIT_CENTER
         childHeaderRow.addView(parentAccountButton)
         parentOnlyViews.add(parentAccountButton)
         parentOnlyViews.add(notificationBellContainer)
@@ -2265,24 +2267,35 @@ private var receivedMp3File: File? = null
                 )
                 minimumHeight = resources.displayMetrics.heightPixels
             }
+            settingsPage.visibility = View.GONE
             accountSettingsOverlay = settingsPage
             rootLayout.addView(settingsPage, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
         }
+        val page = accountSettingsOverlay ?: return
+        if (page.parent === rootLayout) {
+            rootLayout.removeView(page)
+        }
+        val host = findViewById<ViewGroup>(android.R.id.content)
+        page.visibility = View.VISIBLE
+        page.elevation = dp(30).toFloat()
+        host.addView(page, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
         accountSettingsDetailCode = null
         renderAccountSettingsHome()
     }
 
     private fun closeParentAccountSettings() {
         val page = accountSettingsOverlay ?: return
-        if (page.parent === rootLayout) rootLayout.removeView(page)
+        (page.parent as? ViewGroup)?.removeView(page)
+        page.visibility = View.GONE
+        rootLayout.addView(page, page.layoutParams ?: LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
         accountSettingsOverlay = null
         accountSettingsDetailCode = null
-        accountSettingsPreviousVisibility.forEach { (view, visibility) ->
-            if (view.parent === rootLayout) view.visibility = visibility
-        }
-        accountSettingsPreviousVisibility.clear()
         rootLayout.invalidate()
     }
 
