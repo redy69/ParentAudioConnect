@@ -23,6 +23,8 @@ import android.graphics.RectF
 import android.graphics.Path
 import android.graphics.Movie
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.LayerDrawable
@@ -143,6 +145,45 @@ class MainActivity : Activity(), LifecycleOwner {
     private val db = FirebaseFirestore.getInstance()
 
     private lateinit var statusText: TextView
+
+    // Animated ellipsis makes active MP3/photo-video transfers visibly busy
+    // without changing the terminal success or failure messages.
+    private val mediaStatusHandler = Handler(Looper.getMainLooper())
+    private var animatedMediaStatus: String? = null
+    private var mediaStatusDotCount = 0
+    private val mediaStatusRunnable = object : Runnable {
+        override fun run() {
+            val message = animatedMediaStatus ?: return
+            mediaStatusDotCount = (mediaStatusDotCount % 3) + 1
+            statusText.text = message + ".".repeat(mediaStatusDotCount)
+            mediaStatusHandler.postDelayed(this, 450L)
+        }
+    }
+
+    private fun showMediaTransferStatus(message: String, active: Boolean) {
+        runOnUiThread {
+            mediaStatusHandler.removeCallbacks(mediaStatusRunnable)
+            if (active) {
+                animatedMediaStatus = message.trimEnd('.', '…', ' ')
+                mediaStatusDotCount = 0
+                mediaStatusRunnable.run()
+            } else {
+                animatedMediaStatus = null
+                statusText.text = message
+            }
+        }
+    }
+
+    private fun stopMediaStatusAnimation() {
+        mediaStatusHandler.removeCallbacks(mediaStatusRunnable)
+        animatedMediaStatus = null
+    }
+
+    private fun isMediaTransferFinished(message: String): Boolean {
+        val value = message.lowercase()
+        return listOf("berhasil", "gagal", "menolak", "terputus", "dibatalkan", "bukan foto")
+            .any { value.contains(it) }
+    }
     private lateinit var connectionStatusText: TextView
     private lateinit var updateInfoText: TextView
     private lateinit var childAudioActivityText: AudioVisualizerView
@@ -6036,7 +6077,7 @@ private var receivedMp3File: File? = null
         }
         pendingParentSendName = name
         pendingParentSendMime = mime
-        statusText.text = "Menghubungkan ke HP anak untuk mengirim $name…"
+        showMediaTransferStatus("Menghubungkan ke HP anak untuk mengirim $name", active = true)
 
         lateinit var manager: GalleryP2pManager
         val protocol = ParentToChildMediaProtocol(
@@ -6045,7 +6086,7 @@ private var receivedMp3File: File? = null
             sendFrame = { bytes, binary -> manager.send(bytes, binary) },
             onStatus = { message ->
                 runOnUiThread {
-                    statusText.text = message
+                    showMediaTransferStatus(message, active = !isMediaTransferFinished(message))
                     if (message.startsWith("Berhasil disimpan") ||
                         message.startsWith("HP anak gagal") ||
                         message.startsWith("HP anak menolak") ||
@@ -6064,7 +6105,7 @@ private var receivedMp3File: File? = null
             localRole = GalleryP2pManager.Role.PARENT,
             onState = { message ->
                 runOnUiThread {
-                    statusText.text = message
+                    showMediaTransferStatus(message, active = !isMediaTransferFinished(message))
                     if (message.contains("jalur data aktif") && !parentSendStarted) {
                         parentSendStarted = true
                         val accepted = protocol.sendFromUri(uri, name, mime)
@@ -6091,6 +6132,7 @@ private var receivedMp3File: File? = null
     }
 
     private fun stopParentMediaTransfer() {
+        stopMediaStatusAnimation()
         parentSendProtocol?.close()
         parentSendProtocol = null
         parentSendP2pManager?.close()
@@ -7938,7 +7980,9 @@ private var receivedMp3File: File? = null
                             context = this@MainActivity,
                             room = newRoom,
                             scope = activityScope,
-                            onStatus = { message -> statusText.text = message },
+                            onStatus = { message ->
+                                showMediaTransferStatus(message, active = !isMediaTransferFinished(message))
+                            },
                             onReceived = { file ->
                                 receivedMp3File = file
                                 playMp3Button.visibility = View.VISIBLE
@@ -7955,6 +7999,7 @@ private var receivedMp3File: File? = null
                                                 )
                                         }
                                     } else {
+                                        stopMediaStatusAnimation()
                                         ParentDriveBackupMediaGate.resume(
                                             this@MainActivity,
                                             ParentDriveBackupMediaGate.REASON_MP3_TRANSFER
@@ -9058,6 +9103,7 @@ private fun playReceivedMp3() {
     }
 
     override fun onDestroy() {
+        stopMediaStatusAnimation()
         stopChildPresenceRefresh()
         stopParentMediaTransfer()
         ParentDriveBackupMediaGate.resume(this, ParentDriveBackupMediaGate.REASON_AUDIO_LIVE)
