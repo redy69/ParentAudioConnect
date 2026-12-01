@@ -426,7 +426,7 @@ private var receivedMp3File: File? = null
     private var currentRole = ""
 
     // Kerangka is a separate install that reuses only the child-side app flow.
-    private val isKerangkaBuild: Boolean get() = packageName == "com.kerangka"
+    private val isKerangkaBuild: Boolean get() = BuildConfig.APPLICATION_ID == "com.kerangka"
 
     private val characters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
