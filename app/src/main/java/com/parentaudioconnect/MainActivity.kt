@@ -187,7 +187,7 @@ class MainActivity : Activity(), LifecycleOwner {
         stopShodiqTicker()
         statusText.setTextColor(Color.rgb(161, 54, 65))
         statusText.isSingleLine = true
-        statusText.ellipsize = android.text.TextUtils.TruncateAt.CLIP
+        statusText.ellipsize = null
         statusText.setHorizontallyScrolling(false)
         statusText.text = shodiqAttributionMessage
         statusText.setPadding(dp(12), dp(6), dp(12), dp(6))
@@ -211,7 +211,7 @@ class MainActivity : Activity(), LifecycleOwner {
             val startX = statusTickerContainer.width.toFloat()
             val endX = -textWidth.toFloat()
             val distance = startX - endX
-            val pixelsPerSecond = dp(38).toFloat().coerceAtLeast(1f)
+            val pixelsPerSecond = dp(58).toFloat().coerceAtLeast(1f) // slightly faster ticker
             val duration = ((distance / pixelsPerSecond) * 1000L).toLong().coerceAtLeast(8_000L)
 
             statusText.translationX = startX
