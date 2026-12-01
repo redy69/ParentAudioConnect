@@ -984,7 +984,7 @@ private var receivedMp3File: File? = null
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { setMargins(dp(3), 0, dp(3), 0) }
             setOnClickListener { showParentAccountSettings() }
         }
-        parentAccountButton.setPadding(0, 0, 0, 0)
+        parentAccountButton.setPadding(dp(6), dp(6), dp(6), dp(6))
         parentAccountButton.scaleType = ImageView.ScaleType.FIT_CENTER
         childHeaderRow.addView(parentAccountButton)
         parentOnlyViews.add(parentAccountButton)
@@ -2291,9 +2291,6 @@ private var receivedMp3File: File? = null
         val page = accountSettingsOverlay ?: return
         (page.parent as? ViewGroup)?.removeView(page)
         page.visibility = View.GONE
-        rootLayout.addView(page, page.layoutParams ?: LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ))
         accountSettingsOverlay = null
         accountSettingsDetailCode = null
         rootLayout.invalidate()
