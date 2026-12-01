@@ -7,3 +7,7 @@
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
 }
+
+# WebRTC uses JNI callbacks and native method lookups. R8 cannot reliably
+# infer native-to-Java calls, so preserve the WebRTC Java API and callback names.
+-keep class org.webrtc.** { *; }
