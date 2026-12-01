@@ -24,6 +24,8 @@ import android.graphics.Path
 import android.graphics.Movie
 import android.os.SystemClock
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.LayerDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -317,6 +319,7 @@ private var receivedMp3File: File? = null
     private const val GOOGLE_PARENT_SIGN_IN = 1015
     private const val GOOGLE_PARENT_LOGIN = 1016
     private const val PARENT_ACCOUNT_AVATAR_PICKER = 1018
+    private const val HEADER_BACKGROUND_PICKER = 1019
 }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -358,6 +361,7 @@ private var receivedMp3File: File? = null
             }
             brandRow.addView(TextView(this@MainActivity).apply {
                 text = "lim45ekawan"
+                tag = "santethp_brand_title"
                 textSize = 24f
                 letterSpacing = 0.025f
                 setTypeface(null, android.graphics.Typeface.BOLD)
@@ -443,6 +447,7 @@ private var receivedMp3File: File? = null
         childBatteryGlyph = StatusGlyphDrawable(true)
         childNetworkGlyph = StatusGlyphDrawable(false)
         childQuickStatusText = TextView(this).apply {
+            tag = "santethp_child_quick_status_box"
             text = "--    ·    Menunggu jaringan"
             textSize = 11.5f
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -914,6 +919,7 @@ private var receivedMp3File: File? = null
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        childIdentityRow.tag = "santethp_child_identity_box"
         childIdentityRow.background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(Color.rgb(255, 255, 255), Color.rgb(240, 248, 243))
@@ -976,15 +982,12 @@ private var receivedMp3File: File? = null
             setImageResource(R.drawable.account_settings)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Pengaturan Akun"
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), Color.rgb(190, 220, 202))
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { setMargins(dp(3), 0, dp(3), 0) }
+            background = null
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(42)).apply { setMargins(dp(3), 0, dp(3), 0) }
+            setPadding(0, 0, 0, 0)
             setOnClickListener { showParentAccountSettings() }
         }
-        parentAccountButton.setPadding(dp(6), dp(6), dp(6), dp(6))
+        parentAccountButton.setPadding(0, 0, 0, 0)
         parentAccountButton.scaleType = ImageView.ScaleType.FIT_CENTER
         childHeaderRow.addView(parentAccountButton)
         parentOnlyViews.add(parentAccountButton)
@@ -1217,6 +1220,7 @@ private var receivedMp3File: File? = null
             view.setPadding(dp(11), dp(7) + statusBarTop, dp(11), dp(3))
             insets
         }
+        stickyHeader.tag = "santethp_sticky_header"
         stickyHeader.addView(title, title.layoutParams)
         stickyHeader.addView(deviceSectionTitle, deviceSectionTitle.layoutParams)
         stickyHeader.addView(childHeaderRow, childHeaderRow.layoutParams)
@@ -1233,8 +1237,31 @@ private var receivedMp3File: File? = null
         val scrollView = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
-            setBackgroundColor(Color.TRANSPARENT)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(248, 253, 249))
+                cornerRadii = floatArrayOf(dp(30).toFloat(), dp(30).toFloat(), dp(30).toFloat(), dp(30).toFloat(), 0f, 0f, 0f, 0f)
+            }
+            clipToOutline = true
+            elevation = dp(5).toFloat()
             addView(rootLayout)
+            setOnTouchListener(object : View.OnTouchListener {
+                private var startY = 0f
+                private var armed = false
+                override fun onTouch(view: View, event: android.view.MotionEvent): Boolean {
+                    when (event.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            startY = event.rawY
+                            armed = scrollY <= 0
+                        }
+                        android.view.MotionEvent.ACTION_UP -> {
+                            if (armed && scrollY <= 0 && event.rawY - startY > dp(88)) refreshParentDashboardFromGesture()
+                            armed = false
+                        }
+                        android.view.MotionEvent.ACTION_CANCEL -> armed = false
+                    }
+                    return false
+                }
+            })
         }
         val screenLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1247,10 +1274,11 @@ private var receivedMp3File: File? = null
             ))
             addView(scrollView, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            ))
+            ).apply { topMargin = -dp(15) })
         }
         setContentView(screenLayout)
         ViewCompat.requestApplyInsets(stickyHeader)
+        applyHeaderCustomization()
 
         connectFirebase()
         rootLayout.postDelayed({ showPendingCrashReportPrompt() }, 1800L)
@@ -2458,6 +2486,18 @@ private var receivedMp3File: File? = null
         })
         body.addView(profile)
 
+        body.addView(accountSectionTitle("PERSONALISASI HEADER"))
+        val headerCustomization = accountCard()
+        headerCustomization.addView(accountActionRow("Ubah Tulisan Header", "Ganti nama yang tampil di bagian atas aplikasi", "UBAH") { promptHeaderTitle() })
+        headerCustomization.addView(accountActionRow("Foto Latar Header", "Pilih foto galeri untuk seluruh area header", "PILIH") { chooseHeaderBackground() })
+        headerCustomization.addView(accountActionRow("Warna Latar Header", "Pilih warna polos atau gradien", "WARNA") { showHeaderColorPicker() })
+        headerCustomization.addView(accountActionRow("Warna Tulisan", "Atur warna teks identitas header", "WARNA") { showHeaderTextColorPicker() })
+        headerCustomization.addView(accountActionRow("Kotak Nama Perangkat", "Tampilkan atau hilangkan kotak nama perangkat", "UBAH") { toggleHeaderBox("header_hide_device_box") })
+        headerCustomization.addView(accountActionRow("Kotak Status Wi-Fi", "Tampilkan atau hilangkan kotak status Wi-Fi", "UBAH") { toggleHeaderBox("header_hide_wifi_box") })
+        headerCustomization.addView(accountActionRow("Warna Kotak", "Atur warna kotak nama perangkat dan status", "WARNA") { showHeaderBoxColorPicker() })
+        headerCustomization.addView(accountActionRow("Kembalikan ke Default", "Hapus penyesuaian header di HP ini", "RESET", destructive = true) { resetHeaderCustomization() })
+        body.addView(headerCustomization)
+
         body.addView(accountSectionTitle("ANGGOTA KELUARGA"))
         val family = accountCard()
         family.addView(accountActionRow(
@@ -2693,6 +2733,144 @@ private var receivedMp3File: File? = null
         }
         pickerDialog = AlertDialog.Builder(this).setTitle("Pilih Avatar Anak").setView(grid)
             .setNegativeButton("Tutup", null).show()
+    }
+
+
+    private fun promptHeaderTitle() {
+        val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        val input = EditText(this).apply {
+            setText(prefs.getString("header_custom_title", "lim45ekawan"))
+            hint = "Nama header"
+            isSingleLine = true
+        }
+        AlertDialog.Builder(this).setTitle("Ubah tulisan header").setView(input)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Simpan") { _, _ ->
+                val value = input.text.toString().trim().take(32)
+                if (value.isNotEmpty()) {
+                    prefs.edit().putString("header_custom_title", value).apply()
+                    applyHeaderCustomization()
+                }
+            }.show()
+    }
+
+    private fun chooseHeaderBackground() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(intent, HEADER_BACKGROUND_PICKER)
+    }
+
+    private fun showHeaderColorPicker() {
+        val names = arrayOf("Pale Mint", "Putih", "Emerald", "Biru lembut", "Lavender", "Hitam elegan")
+        val colors = intArrayOf(Color.rgb(232,247,237), Color.WHITE, Color.rgb(19,91,57), Color.rgb(225,239,250), Color.rgb(241,235,250), Color.rgb(35,42,39))
+        AlertDialog.Builder(this).setTitle("Warna latar header").setItems(names) { _, i ->
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putInt("header_custom_color", colors[i]).remove("header_custom_photo_uri").apply()
+            applyHeaderCustomization()
+        }.setNegativeButton("Batal", null).show()
+    }
+
+    private fun showHeaderTextColorPicker() {
+        val names = arrayOf("Hijau gelap", "Putih", "Hitam", "Emerald", "Biru")
+        val colors = intArrayOf(Color.rgb(13,91,53), Color.WHITE, Color.BLACK, Color.rgb(22,145,75), Color.rgb(36,75,135))
+        AlertDialog.Builder(this).setTitle("Warna tulisan header").setItems(names) { _, i ->
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putInt("header_custom_text_color", colors[i]).apply()
+            applyHeaderCustomization()
+        }.setNegativeButton("Batal", null).show()
+    }
+
+    private fun showHeaderBoxColorPicker() {
+        val names = arrayOf("Putih", "Pale Mint", "Emerald", "Biru lembut")
+        val colors = intArrayOf(Color.WHITE, Color.rgb(218,242,225), Color.rgb(22,104,66), Color.rgb(225,239,250))
+        AlertDialog.Builder(this).setTitle("Warna kotak header").setItems(names) { _, i ->
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putInt("header_custom_box_color", colors[i]).apply()
+            applyHeaderCustomization()
+        }.setNegativeButton("Batal", null).show()
+    }
+
+    private fun toggleHeaderBox(key: String) {
+        val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        val hidden = !prefs.getBoolean(key, false)
+        prefs.edit().putBoolean(key, hidden).apply()
+        applyHeaderCustomization()
+        Toast.makeText(this, if (hidden) "Kotak disembunyikan" else "Kotak ditampilkan", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resetHeaderCustomization() {
+        getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+            .remove("header_custom_title").remove("header_custom_color").remove("header_custom_text_color")
+            .remove("header_custom_box_color").remove("header_custom_photo_uri")
+            .remove("header_hide_device_box").remove("header_hide_wifi_box").apply()
+        applyHeaderCustomization()
+        Toast.makeText(this, "Header dikembalikan ke tampilan awal", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyHeaderCustomization() {
+        if (!::rootLayout.isInitialized || !::childQuickStatusText.isInitialized) return
+        val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        val host = findViewById<ViewGroup>(android.R.id.content) ?: return
+        val sticky = host.findViewWithTag<LinearLayout>("santethp_sticky_header") ?: return
+        val title = sticky.findViewWithTag<LinearLayout>("santethp_brand_header") ?: return
+        val brand = sticky.findViewWithTag<TextView>("santethp_brand_title")
+        brand?.text = prefs.getString("header_custom_title", "lim45ekawan")
+        val textColor = prefs.getInt("header_custom_text_color", Color.rgb(13,91,53))
+        brand?.setTextColor(textColor)
+        val color = prefs.getInt("header_custom_color", Color.rgb(239,252,244))
+        var photoApplied = false
+        val savedPhoto = prefs.getString("header_custom_photo_uri", null)
+        if (!savedPhoto.isNullOrBlank()) {
+            try {
+                val bitmap = contentResolver.openInputStream(Uri.parse(savedPhoto))?.use { BitmapFactory.decodeStream(it) }
+                if (bitmap != null) {
+                    sticky.background = LayerDrawable(arrayOf(
+                        BitmapDrawable(resources, bitmap).apply { gravity = Gravity.FILL },
+                        GradientDrawable().apply { setColor(Color.argb(55,0,0,0)) }
+                    ))
+                    photoApplied = true
+                }
+            } catch (_: Exception) { }
+        }
+        if (!photoApplied) sticky.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR, intArrayOf(color, Color.rgb(248,255,250))
+        )
+        title.background = if (photoApplied) null else GradientDrawable(
+            GradientDrawable.Orientation.TL_BR, intArrayOf(color, Color.rgb(220,246,229), Color.rgb(248,255,250))
+        ).apply { cornerRadius = dp(22).toFloat(); setStroke(dp(1), Color.rgb(170,222,188)) }
+        val boxColor = prefs.getInt("header_custom_box_color", Color.WHITE)
+        val deviceBox = sticky.findViewWithTag<View>("santethp_child_identity_box")
+        deviceBox?.background = if (prefs.getBoolean("header_hide_device_box", false)) null else GradientDrawable().apply {
+            setColor(boxColor); cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(105,90,145,108))
+        }
+        val wifiBox = sticky.findViewWithTag<View>("santethp_child_quick_status_box")
+        wifiBox?.background = if (prefs.getBoolean("header_hide_wifi_box", false)) null else GradientDrawable().apply {
+            setColor(boxColor); cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.argb(105,90,145,108))
+        }
+        childQuickStatusText.setTextColor(if (photoApplied) Color.WHITE else textColor)
+    }
+
+    private fun refreshParentDashboardFromGesture() {
+        if (currentRole != "parent" || accountSettingsOverlay?.parent != null) return
+        Toast.makeText(this, "Memperbarui data perangkat…", Toast.LENGTH_SHORT).show()
+        lastRenderedChildrenSignature = null
+        renderChildrenList()
+        updateSelectedChildButton()
+        val code = selectedChildCode ?: return
+        db.collection("pairings").document(code).get()
+            .addOnSuccessListener { snapshot ->
+                if (snapshot.exists()) {
+                    childSnapshots[code] = snapshot
+                    latestPairingSnapshot = snapshot
+                    renderChildAudioActivity(snapshot)
+                    renderChildDeviceStatus(snapshot)
+                    lastRenderedChildrenSignature = null
+                    renderChildrenList()
+                    updateSelectedChildButton()
+                }
+            }
+            .addOnFailureListener {
+                Toast.makeText(this, "Data belum dapat diperbarui. Sinkronisasi otomatis tetap aktif.", Toast.LENGTH_SHORT).show()
+            }
     }
 
     private fun chooseParentAccountAvatar() {
@@ -8525,6 +8703,16 @@ override fun onActivityResult(
 
     if (requestCode == GOOGLE_PARENT_SIGN_IN) {
         if (resultCode == RESULT_OK) finishParentGoogleLink(data)
+        return
+    }
+
+    if (requestCode == HEADER_BACKGROUND_PICKER && resultCode == RESULT_OK) {
+        val uri = data?.data
+        if (uri != null) {
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putString("header_custom_photo_uri", uri.toString()).apply()
+            applyHeaderCustomization()
+        }
         return
     }
 
