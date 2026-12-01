@@ -1236,7 +1236,11 @@ private var receivedMp3File: File? = null
                 setColor(Color.rgb(248, 253, 249))
                 cornerRadii = floatArrayOf(dp(30).toFloat(), dp(30).toFloat(), dp(30).toFloat(), dp(30).toFloat(), 0f, 0f, 0f, 0f)
             }
+            // Keep the rounded top edge visible by letting the ScrollView own the
+            // panel background and clipping the transparent dashboard content to it.
+            rootLayout.background = ColorDrawable(Color.TRANSPARENT)
             clipToOutline = true
+            clipChildren = true
             elevation = 0f
             addView(rootLayout)
             setOnTouchListener(object : View.OnTouchListener {
@@ -1253,8 +1257,8 @@ private var receivedMp3File: File? = null
                             if (dragging && scrollY <= 0 && distance > 0f) {
                                 parent?.requestDisallowInterceptTouchEvent(true)
                                 val pull = (distance * 0.48f).coerceAtMost(dp(112).toFloat())
-                                stickyHeader.translationY = pull
-                                translationY = pull
+                                // Pull only the dashboard content; the sticky header stays fixed.
+                                rootLayout.translationY = pull
                             }
                         }
                         android.view.MotionEvent.ACTION_UP -> {
@@ -1262,13 +1266,11 @@ private var receivedMp3File: File? = null
                             if (dragging && scrollY <= 0 && distance > dp(72)) {
                                 refreshParentDashboardFromGesture()
                             }
-                            stickyHeader.animate().translationY(0f).setDuration(230L).start()
-                            animate().translationY(0f).setDuration(230L).start()
+                            rootLayout.animate().translationY(0f).setDuration(230L).start()
                             dragging = false
                         }
                         android.view.MotionEvent.ACTION_CANCEL -> {
-                            stickyHeader.animate().translationY(0f).setDuration(180L).start()
-                            animate().translationY(0f).setDuration(180L).start()
+                            rootLayout.animate().translationY(0f).setDuration(180L).start()
                             dragging = false
                         }
                     }
@@ -2836,6 +2838,16 @@ private var receivedMp3File: File? = null
         brand?.setTextColor(textColor)
         brand?.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
         val color = prefs.getInt("header_custom_color", Color.rgb(239, 252, 244))
+
+        // Always establish a size-independent background first. A BitmapDrawable
+        // decoded at its original photo size can contribute its intrinsic height
+        // during measurement and push the dashboard down.
+        sticky.minimumHeight = 0
+        sticky.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(color, Color.rgb(248, 255, 250))
+        )
+
         var photoApplied = false
         val savedPhoto = prefs.getString("header_custom_photo_uri", null)
         if (!savedPhoto.isNullOrBlank()) {
@@ -2844,19 +2856,20 @@ private var receivedMp3File: File? = null
                     BitmapFactory.decodeStream(it)
                 }
                 if (bitmap != null) {
-                    sticky.background = BitmapDrawable(resources, bitmap).apply {
-                        gravity = Gravity.FILL
-                    }
                     photoApplied = true
+                    sticky.post {
+                        val targetWidth = sticky.width.coerceAtLeast(1)
+                        val targetHeight = sticky.height.coerceAtLeast(1)
+                        val headerBitmap = Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
+                        sticky.background = BitmapDrawable(resources, headerBitmap).apply {
+                            gravity = Gravity.FILL
+                        }
+                        sticky.invalidate()
+                    }
                 }
             } catch (_: Exception) { }
         }
-        if (!photoApplied) {
-            sticky.background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(color, Color.rgb(248, 255, 250))
-            )
-        }
+
         sticky.clipChildren = true
         sticky.clipToPadding = true
         sticky.findViewWithTag<View>("santethp_brand_header")?.background = null
@@ -4627,6 +4640,15 @@ private var receivedMp3File: File? = null
     }
 
     private fun selectChild(code: String) {
+        // Selecting a child must always close the floating popup and remove its dim layer.
+        if (childrenPopupWindow?.isShowing == true) {
+            childrenPopupWindow?.dismiss()
+        } else {
+            childrenPopupDimView?.let { overlay ->
+                (overlay.parent as? ViewGroup)?.removeView(overlay)
+            }
+            childrenPopupDimView = null
+        }
         if (selectedChildCode != code) invalidatePendingRoomConnection()
         selectedChildCode = code
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
