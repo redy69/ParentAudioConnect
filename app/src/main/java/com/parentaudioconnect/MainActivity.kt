@@ -2252,12 +2252,8 @@ private var receivedMp3File: File? = null
     private fun showParentAccountSettings() {
         if (currentRole != "parent") return
         if (accountSettingsOverlay?.parent == null) {
-            accountSettingsPreviousVisibility.clear()
-            for (i in 0 until rootLayout.childCount) {
-                val child = rootLayout.getChildAt(i)
-                accountSettingsPreviousVisibility[child] = child.visibility
-                child.visibility = View.GONE
-            }
+            // Keep the dashboard views untouched underneath this opaque full-screen page.
+            // Hiding rootLayout children here would leave the home screen blank on close.
             val settingsPage = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), dp(10), dp(12), dp(18))
