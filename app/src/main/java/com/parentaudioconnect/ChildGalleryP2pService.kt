@@ -63,6 +63,7 @@ class ChildGalleryP2pService : Service() {
             return START_NOT_STICKY
         }
 
+        CrashDiagnostics.recordGalleryP2pStage(applicationContext, "SERVICE 1: onStartCommand diterima")
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
         val galleryConsent = prefs.getBoolean("child_gallery_sharing_enabled", false) &&
             prefs.getBoolean("child_gallery_server_consent_confirmed", false)
@@ -81,7 +82,9 @@ class ChildGalleryP2pService : Service() {
         // at runtime even when the manifest declares it. Do not let that
         // platform exception terminate the whole Kerangka process.
         try {
+            CrashDiagnostics.recordGalleryP2pStage(applicationContext, "SERVICE 2: sebelum startForeground")
             startAsForeground()
+            CrashDiagnostics.recordGalleryP2pStage(applicationContext, "SERVICE 3: startForeground selesai")
         } catch (error: Exception) {
             Log.e(TAG, "Foreground service galeri ditolak oleh sistem; aplikasi tetap berjalan", error)
             stopTransport()
@@ -93,6 +96,7 @@ class ChildGalleryP2pService : Service() {
         val receiveOnlyMode = parentReceiveConsent && !galleryConsent && !backupConsent
         if (receiveOnlyMode) {
             stopTransport()
+            CrashDiagnostics.recordGalleryP2pStage(applicationContext, "SERVICE 4: sebelum constructor GalleryP2pManager")
             updateNotification("DIAG 1/3: sebelum membuat objek P2P")
 
             val diagnosticManager = try {
@@ -112,10 +116,12 @@ class ChildGalleryP2pService : Service() {
                 return START_STICKY
             }
 
+            CrashDiagnostics.recordGalleryP2pStage(applicationContext, "SERVICE 5: constructor GalleryP2pManager selesai")
             manager = diagnosticManager
             activePairingCode = code
             updateNotification("DIAG: objek P2P aman; uji tahap WebRTC dimulai")
             try {
+                CrashDiagnostics.recordGalleryP2pStage(applicationContext, "SERVICE 6: sebelum diagnoseWebRtcStartup")
                 diagnosticManager.diagnoseWebRtcStartup()
                 updateNotification("DIAG W1: pengujian startup WebRTC dimulai")
             } catch (error: Exception) {
