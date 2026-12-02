@@ -150,7 +150,7 @@ object CrashDiagnostics {
                     val tracePayload = if (info.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) {
                         try {
                             val rawTrace = info.traceInputStream?.use { it.readBytes() }
-                            if (rawTrace.isNullOrEmpty()) {
+                            if (rawTrace == null || rawTrace.isEmpty()) {
                                 "tidak tersedia"
                             } else {
                                 val compressed = ByteArrayOutputStream().also { output ->
