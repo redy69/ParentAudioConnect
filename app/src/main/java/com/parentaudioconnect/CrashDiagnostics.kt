@@ -65,6 +65,7 @@ object CrashDiagnostics {
                         Versi SantetHP: $version
                         Perangkat: ${Build.MANUFACTURER} ${Build.MODEL}
                         Android API: ${Build.VERSION.SDK_INT}
+                        ABI perangkat: ${Build.SUPPORTED_ABIS.joinToString(", ")}
                         Peran perangkat: $role
                         Layar terakhir: $activity
                         Backup Google Drive aktif: $driveBackupActive
@@ -142,8 +143,9 @@ object CrashDiagnostics {
             exits.filter { it.timestamp > lastRecorded && it.reason in relevantReasons }
                 .sortedBy { it.timestamp }
                 .forEach { info ->
-                    // Keep startup recovery lightweight; native trace extraction is deferred.
-                    val tracePayload = "ditunda agar layar pemulihan tetap ringan"
+                    // Read the native tombstone only when the user next opens the app.
+                    // Keep it as bounded plain text so the report stays shareable.
+                    val tracePayload = readNativeTrace(info)
                     val role = prefs.getString("pair_role", "belum dipilih") ?: "belum dipilih"
                     val activity = prefs.getString("crash_diag_last_activity", "tidak diketahui")
                         ?: "tidak diketahui"
@@ -184,6 +186,30 @@ object CrashDiagnostics {
             }
         } catch (error: Throwable) {
             Log.w(TAG, "Tidak dapat membaca riwayat penghentian proses Android", error)
+        }
+    }
+
+    /**
+     * Returns a bounded native tombstone for REASON_CRASH_NATIVE.
+     * This runs during recovery, not while the crashing process is shutting down.
+     */
+    private fun readNativeTrace(info: android.app.ApplicationExitInfo): String {
+        if (info.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) {
+            return "tidak tersedia untuk alasan penghentian ini"
+        }
+        return try {
+            val stream = info.traceInputStream
+                ?: return "Android tidak menyediakan native tombstone"
+            stream.bufferedReader(Charsets.UTF_8).use { reader ->
+                buildString {
+                    while (length < 24_000) {
+                        val line = reader.readLine() ?: break
+                        appendLine(line)
+                    }
+                }.ifBlank { "native tombstone kosong atau tidak dapat dibaca" }
+            }
+        } catch (error: Throwable) {
+            "gagal membaca native tombstone: ${error.javaClass.simpleName}: ${error.message}"
         }
     }
 
