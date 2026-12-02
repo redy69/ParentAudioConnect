@@ -5944,7 +5944,8 @@ private var receivedMp3File: File? = null
             val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
             prefs.edit().putBoolean("child_parent_media_server_confirmed", enabled).apply()
             updateChildGalleryPanel()
-            if (enabled) startChildGalleryP2pIfAllowed()
+            // ISOLATION: persist receive consent without starting P2P.
+            // This separates Firestore/consent handling from the crashing service startup.
         }.addOnFailureListener { error ->
             getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
                 .putBoolean("child_parent_media_server_confirmed", false)
