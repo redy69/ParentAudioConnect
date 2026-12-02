@@ -114,13 +114,15 @@ class ChildGalleryP2pService : Service() {
 
             manager = diagnosticManager
             activePairingCode = code
-            updateNotification("DIAG 2/3: objek P2P aman; memanggil start()")
+            manager = diagnosticManager
+            activePairingCode = code
+            updateNotification("DIAG 2/3: objek P2P aman; uji konfigurasi ICE saja")
             try {
-                diagnosticManager.start()
-                updateNotification("DIAG 3/3: start() dipanggil; menunggu inisialisasi P2P")
+                diagnosticManager.diagnoseIceConfiguration()
+                updateNotification("DIAG 3/3: pengambilan konfigurasi ICE dimulai; WebRTC tidak dijalankan")
             } catch (error: Exception) {
-                Log.e(TAG, "DIAG: GalleryP2pManager.start() gagal", error)
-                updateNotification("DIAG: start() gagal: ${error.javaClass.simpleName}")
+                Log.e(TAG, "DIAG: pengambilan konfigurasi ICE gagal", error)
+                updateNotification("DIAG: konfigurasi ICE gagal: ${error.javaClass.simpleName}")
                 stopTransport()
             }
             return START_STICKY
