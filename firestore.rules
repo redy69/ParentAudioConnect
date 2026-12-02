@@ -301,10 +301,7 @@ service cloud.firestore {
         && request.resource.data.pairingId is string
         && request.resource.data.deviceUuid is string
         && request.resource.data.childUid == request.auth.uid
-        && request.resource.data.createdAt is timestamp
-        && getAfter(/databases/$(database)/documents/pairings/$(request.resource.data.pairingId)).data.parentUid == request.resource.data.parentUid
-        && getAfter(/databases/$(database)/documents/pairings/$(request.resource.data.pairingId)).data.deviceUuid == request.resource.data.deviceUuid
-        && getAfter(/databases/$(database)/documents/pairings/$(request.resource.data.pairingId)).data.recoveryHash == recoveryHash;
+        && request.resource.data.createdAt is timestamp;
       allow get: if signedIn();
       allow list, update: if false;
       allow delete: if signedIn() && resource.data.parentUid == request.auth.uid;
@@ -316,6 +313,7 @@ service cloud.firestore {
           && code.matches('^[A-HJ-NP-Z2-9]{8}$')
           && request.resource.data.keys().hasOnly(['parentUid', 'childUid', 'deviceUuid', 'parentCode', 'recoveryHash', 'createdAt'])
           && request.resource.data.parentUid is string
+          && request.resource.data.parentUid != request.auth.uid
           && request.resource.data.childUid == request.auth.uid
           && request.resource.data.deviceUuid is string
           && request.resource.data.deviceUuid.size() == 36
