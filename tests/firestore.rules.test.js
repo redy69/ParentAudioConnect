@@ -602,7 +602,7 @@ test("unpaired user cannot read P2P signaling even when media consent is enabled
 
 
 const PARENT_CODE = "23456789";
-const DEVICE_CODE = "ABCDEFGH";
+const DEVICE_CODE = "BCDEFGHJ";
 const DEVICE_UUID = "123e4567-e89b-12d3-a456-426614174000";
 const RECOVERY_HASH = "a".repeat(64);
 
