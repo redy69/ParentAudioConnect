@@ -710,10 +710,12 @@ test("device recovery code restores the same pairing identity for a new anonymou
     });
   });
   const restoredDb = testEnv.authenticatedContext("new-anonymous-uid").firestore();
-  await assertSucceeds(getDoc(doc(restoredDb, "pairings", DEVICE_CODE)));
+  await assertFails(getDoc(doc(restoredDb, "pairings", DEVICE_CODE)));
   await assertSucceeds(updateDoc(doc(restoredDb, "pairings", DEVICE_CODE), {
-    childUid: "new-anonymous-uid"
+    childUid: "new-anonymous-uid",
+    recoveryProof: RECOVERY_HASH
   }));
+  await assertSucceeds(getDoc(doc(restoredDb, "pairings", DEVICE_CODE)));
 });
 
 test("unrelated child cannot read or reclaim a device without its recovery code", async () => {
@@ -732,6 +734,10 @@ test("unrelated child cannot read or reclaim a device without its recovery code"
   await assertFails(getDoc(doc(outsiderDb, "pairings", DEVICE_CODE)));
   await assertFails(updateDoc(doc(outsiderDb, "pairings", DEVICE_CODE), {
     childUid: "outsider"
+  }));
+  await assertFails(updateDoc(doc(outsiderDb, "pairings", DEVICE_CODE), {
+    childUid: "outsider",
+    recoveryProof: "f".repeat(64)
   }));
 });
 
