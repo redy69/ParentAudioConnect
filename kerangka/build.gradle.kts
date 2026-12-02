@@ -70,7 +70,9 @@ android {
     sourceSets {
         getByName("main") {
             java.setSrcDirs(listOf("../app/src/main/java", "src/main/java"))
-            java.filter.exclude("**/GoogleDriveAuthorization.kt", "**/GoogleDriveUploader.kt")
+            java {
+                exclude("**/GoogleDriveAuthorization.kt", "**/GoogleDriveUploader.kt")
+            }
             res.setSrcDirs(listOf("../app/src/main/res"))
             manifest.srcFile("src/main/AndroidManifest.xml")
         }
