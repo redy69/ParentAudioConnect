@@ -88,6 +88,20 @@ class ChildGalleryP2pService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        // TEMPORARY DIAGNOSTIC: receiving-only consent currently starts the
+        // entire gallery P2P stack (WebRTC + MediaStore observer), even though
+        // this mode only needs the inbound-file protocol. Keep the consent and
+        // foreground-service path alive while isolating whether P2P startup is
+        // what terminates the app. File receiving is intentionally paused here.
+        val receiveOnlyMode = parentReceiveConsent && !galleryConsent && !backupConsent
+        if (receiveOnlyMode) {
+            stopTransport()
+            val diagnosticMessage = "DIAGNOSIS: persetujuan penerimaan aktif; mesin P2P sementara tidak dijalankan"
+            Log.w(TAG, diagnosticMessage)
+            updateNotification(diagnosticMessage)
+            return START_STICKY
+        }
+
         // Unlink stops the transport, but stopService() and a rapid re-pair can
         // overlap. If this service receives START for another pairing, tear down
         // every old listener/protocol before binding the new pairing code.
