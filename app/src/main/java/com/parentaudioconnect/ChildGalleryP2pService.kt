@@ -114,12 +114,10 @@ class ChildGalleryP2pService : Service() {
 
             manager = diagnosticManager
             activePairingCode = code
-            manager = diagnosticManager
-            activePairingCode = code
-            updateNotification("DIAG 2/3: objek P2P aman; uji konfigurasi ICE saja")
+            updateNotification("DIAG: objek P2P aman; uji tahap WebRTC dimulai")
             try {
-                diagnosticManager.diagnoseIceConfiguration()
-                updateNotification("DIAG 3/3: pengambilan konfigurasi ICE dimulai; WebRTC tidak dijalankan")
+                diagnosticManager.diagnoseWebRtcStartup()
+                updateNotification("DIAG W1: pengujian startup WebRTC dimulai")
             } catch (error: Exception) {
                 Log.e(TAG, "DIAG: pengambilan konfigurasi ICE gagal", error)
                 updateNotification("DIAG: konfigurasi ICE gagal: ${error.javaClass.simpleName}")
