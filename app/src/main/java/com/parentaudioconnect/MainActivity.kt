@@ -403,6 +403,7 @@ private var mp3TransferManager: Mp3TransferManager? = null
 private var receivedMp3File: File? = null
 
     private var pairingListener: ListenerRegistration? = null
+    private var parentRosterListener: ListenerRegistration? = null
     private var latestPairingSnapshot: DocumentSnapshot? = null
     private val childSnapshots = linkedMapOf<String, DocumentSnapshot>()
     private var lastRenderedChildrenSignature: String? = null
@@ -2195,6 +2196,8 @@ private var receivedMp3File: File? = null
     private fun returnParentToRoleSelection() {
         // No linked child devices remain: leave the parent dashboard and reset
         // only the pairing/role state, preserving unrelated app preferences.
+        parentRosterListener?.remove()
+        parentRosterListener = null
         childListeners.values.forEach { it.remove() }
         childListeners.clear()
         childNames.clear()
@@ -3233,8 +3236,9 @@ private var receivedMp3File: File? = null
                 showParentDashboard()
                 codeText.text = selectedChildCode.orEmpty()
                 statusText.text = if (childNames.isEmpty()) {
-                    "Belum ada HP anak terhubung. Tekan TAMBAH ANAK untuk membuat kode."
+                    "Belum ada HP anak terhubung. Tekan TAMBAH ANAK untuk menampilkan kode Parent."
                 } else "Menampilkan ${childNames.size} perangkat anak"
+                listenForParentDevices(uid)
             }
             .addOnFailureListener { error ->
                 showParentDashboard()
@@ -5455,112 +5459,110 @@ private var receivedMp3File: File? = null
 
     private fun generateCode(): String {
         val random = SecureRandom()
+        return (1..8).map { characters[random.nextInt(characters.length)] }.joinToString("")
+    }
 
-        return (1..8).map {
-            characters[random.nextInt(characters.length)]
-        }.joinToString("")
+    private fun generatePermanentParentCode(): String {
+        val random = SecureRandom()
+        return (1..8).map { if (it == 1) ('1'.code + random.nextInt(9)).toChar() else ('0'.code + random.nextInt(10)).toChar() }.joinToString("")
+    }
+
+    private fun generateDeviceUuid(): String = java.util.UUID.randomUUID().toString()
+
+    private fun generateRecoveryCode(): String {
+        val random = SecureRandom()
+        return (1..20).map { ('0'.code + random.nextInt(10)).toChar() }.joinToString("")
+    }
+
+    private fun hashRecoveryCode(code: String): String {
+        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(code.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun showPermanentParentCode(code: String) {
+        savePairing(code, "parent")
+        currentRole = "parent"
+        pendingPairingCode = code
+        showPairingCodeScreen()
+        codeText.text = code
+        pairingInstructionText.text = "Kode Parent permanen. Masukkan kode ini pada setiap HP anak yang ingin dihubungkan."
+        statusText.text = "Kode Parent tetap berlaku dan dapat digunakan untuk beberapa perangkat."
+        listenForParentDevices(auth.currentUser?.uid ?: return)
+    }
+
+    private fun createPermanentParentCode(uid: String, attempt: Int = 0) {
+        if (attempt >= 8) {
+            statusText.text = "Belum berhasil membuat kode unik. Coba lagi."
+            return
+        }
+        val code = generatePermanentParentCode()
+        val ref = db.collection("parentPairingCodes").document(code)
+        db.runTransaction { transaction ->
+            if (transaction.get(ref).exists()) false else {
+                transaction.set(ref, mapOf("parentUid" to uid, "createdAt" to Timestamp.now()))
+                true
+            }
+        }.addOnSuccessListener { created ->
+            if (created) {
+                getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putString("parent_pairing_code", code).apply()
+                showPermanentParentCode(code)
+            } else createPermanentParentCode(uid, attempt + 1)
+        }.addOnFailureListener { error ->
+            statusText.text = "Gagal membuat kode Parent"
+            Toast.makeText(this, error.localizedMessage ?: "Periksa koneksi dan izin Firestore.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun createPairingCode() {
         val uid = auth.currentUser?.uid
-
         if (uid == null) {
             statusText.text = "Firebase belum terhubung!"
             return
         }
-
-        statusText.text = "Membuat kode pasangan..."
+        statusText.text = "Memeriksa kode Parent permanen..."
         codeText.text = ""
-
-        val code = generateCode()
-        val now = System.currentTimeMillis()
-
-        val data = hashMapOf(
-            "parentUid" to uid,
-            "childUid" to null,
-            "createdAt" to Timestamp(Date(now)),
-            "expiresAt" to Timestamp(Date(now + 5 * 60 * 1000))
-        )
-
-        db.collection("pairings")
-            .document(code)
-            .set(data)
-            .addOnSuccessListener {
-
-                val wasParent = currentRole == "parent"
-                savePairing(code, "parent")
-                currentRole = "parent"
-                addParentChild(code)
-                pendingPairingCode = code
-                showPairingCodeScreen()
-
-                codeText.text = code
-                statusText.text = "Bagikan kode ini kepada HP anak"
-
-                listenForChild(code)
+        db.collection("parentPairingCodes").whereEqualTo("parentUid", uid).limit(1).get()
+            .addOnSuccessListener { snapshots ->
+                val existing = snapshots.documents.firstOrNull()
+                if (existing != null) {
+                    getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putString("parent_pairing_code", existing.id).apply()
+                    showPermanentParentCode(existing.id)
+                } else createPermanentParentCode(uid)
             }
             .addOnFailureListener { error ->
+                statusText.text = "Gagal memeriksa kode Parent"
+                Toast.makeText(this, error.localizedMessage ?: "Periksa aturan Firestore.", Toast.LENGTH_LONG).show()
+            }
+    }
 
-                statusText.text = "Gagal membuat kode"
-
-                Toast.makeText(
-                    this,
-                    error.localizedMessage ?: "Terjadi kesalahan",
-                    Toast.LENGTH_LONG
-                ).show()
+    private fun listenForParentDevices(parentUid: String) {
+        parentRosterListener?.remove()
+        parentRosterListener = db.collection("pairings").whereEqualTo("parentUid", parentUid)
+            .addSnapshotListener { snapshots, error ->
+                if (error != null || snapshots == null || currentRole != "parent") return@addSnapshotListener
+                var changed = false
+                snapshots.documents.forEach { document ->
+                    if (!document.getString("childUid").isNullOrBlank() && !childNames.containsKey(document.id)) {
+                        childNames[document.id] = "Anak ${childNames.size + 1}"
+                        childConnected[document.id] = true
+                        listenForChild(document.id)
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    persistChildren()
+                    if (selectedChildCode == null) selectedChildCode = childNames.keys.firstOrNull()
+                    renderChildrenList()
+                    updateSelectedChildButton()
+                    statusText.text = "Perangkat anak baru berhasil terhubung."
+                }
             }
     }
 
     private fun cancelPendingPairingCode() {
-        val code = pendingPairingCode ?: return
-        if (childConnected[code] == true) {
-            Toast.makeText(this, "Anak sudah terhubung. Kode tidak dapat dibatalkan dari layar ini.", Toast.LENGTH_LONG).show()
-            return
-        }
-
-        SantetHpDialogBuilder()
-            .setTitle("Batalkan kode anak?")
-            .setMessage("Kode $code akan dihapus dan tidak bisa digunakan lagi untuk memasangkan HP anak.")
-            .setNegativeButton("Kembali", null)
-            .setPositiveButton("Ya, batalkan") { _, _ ->
-                statusText.text = "Membatalkan kode..."
-                db.collection("pairings").document(code)
-                    .delete()
-                    .addOnSuccessListener {
-                        childListeners.remove(code)?.remove()
-                        childNames.remove(code)
-                        childConnected.remove(code)
-                        renamePromptedCodes.remove(code)
-                        persistChildren()
-                        pendingPairingCode = null
-
-                        if (selectedChildCode == code) selectedChildCode = childNames.keys.firstOrNull()
-                        if (childNames.isNotEmpty()) {
-                            showParentDashboard()
-                            val nextCode = selectedChildCode ?: childNames.keys.first()
-                            selectedChildCode = nextCode
-                            codeText.text = nextCode
-                            statusText.text = "Kode dibatalkan. Pilih anak yang ingin dihubungkan."
-                        } else {
-                            // Tetap di mode orang tua dan kembali ke menu utama,
-                            // meskipun belum ada HP anak yang berhasil dipasangkan.
-                            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
-                                .putString("pair_role", "parent")
-                                .remove("pair_code")
-                                .apply()
-                            currentRole = "parent"
-                            selectedChildCode = null
-                            codeText.text = ""
-                            showParentDashboard()
-                            statusText.text = "Kode dibatalkan. Anda kembali ke menu utama."
-                        }
-                    }
-                    .addOnFailureListener { error ->
-                        statusText.text = "Gagal membatalkan kode"
-                        Toast.makeText(this, error.localizedMessage ?: "Tidak dapat menghapus kode. Periksa izin Firestore.", Toast.LENGTH_LONG).show()
-                    }
-            }
-            .show()
+        pendingPairingCode = null
+        showParentDashboard()
+        statusText.text = "Kode Parent tetap tersimpan dan dapat digunakan kapan saja."
     }
 
     private fun renderChildAudioActivity(snapshot: DocumentSnapshot) {
@@ -7865,111 +7867,169 @@ private var receivedMp3File: File? = null
     }
 
     private fun showCodeDialog() {
-        val input = EditText(this).apply {
-            hint = "Masukkan 8 karakter kode"
+        val parentCodeInput = EditText(this).apply {
+            hint = "Kode Parent • 8 angka"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
             isSingleLine = true
         }
-
+        val recoveryInput = EditText(this).apply {
+            hint = "Kode pemulihan (kosongkan jika HP baru)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(parentCodeInput)
+            addView(recoveryInput)
+        }
         SantetHpDialogBuilder()
             .setTitle("Hubungkan dengan Orang Tua")
-            .setMessage("Masukkan kode dari HP orang tua.")
-            .setView(popupContentCard(input))
+            .setMessage("Masukkan kode Parent permanen. Jika data aplikasi HP lama terhapus, masukkan juga kode pemulihan perangkat.")
+            .setView(popupContentCard(fields))
             .setNegativeButton("Batal", null)
             .setPositiveButton("Hubungkan") { _, _ ->
-
-                val code = input.text.toString()
-                    .trim()
-                    .uppercase()
-
-                if (code.length != 8) {
-                    statusText.text = "Kode harus 8 karakter"
-                } else {
-                    joinPairing(code)
-                }
+                val parentCode = parentCodeInput.text.toString().trim()
+                val recoveryCode = recoveryInput.text.toString().trim()
+                if (!parentCode.matches(Regex("^[1-9][0-9]{7}$"))) {
+                    statusText.text = "Kode Parent harus 8 angka."
+                } else if (recoveryCode.isNotEmpty() && !recoveryCode.matches(Regex("^[0-9]{20}$"))) {
+                    statusText.text = "Kode pemulihan harus 20 angka."
+                } else joinPairing(parentCode, recoveryCode.ifBlank { null })
             }
             .show()
     }
 
-    private fun joinPairing(code: String) {
-        val uid = auth.currentUser?.uid
+    private fun completeChildPairing(pairingId: String, parentUid: String, recoveryCode: String?) {
+        savePairing(pairingId, "child")
+        currentRole = "child"
+        prepareChildConsentsForPairing(parentUid)
+        codeText.text = pairingId
+        showChildConnectedScreen()
+        watchChildPairingRemoval(pairingId)
+        statusText.text = "Berhasil terhubung • menunggu perintah audio dari orang tua"
+        refreshFcmToken()
+        ensureChildConversationServiceReady()
+    }
 
+    private fun showRecoveryCodeOnce(recoveryCode: String) {
+        SantetHpDialogBuilder()
+            .setTitle("Simpan kode pemulihan perangkat")
+            .setMessage("Kode ini hanya ditampilkan sekarang. Catat dan simpan di tempat aman. Jika data SantetHP terhapus, masukkan kode Parent dan kode pemulihan ini untuk mengembalikan identitas HP yang sama.\n\n$recoveryCode")
+            .setPositiveButton("Saya sudah menyimpannya", null)
+            .show()
+    }
+
+    private fun joinPairing(parentCode: String, recoveryCode: String?) {
+        val uid = auth.currentUser?.uid
         if (uid == null) {
             statusText.text = "Firebase belum terhubung!"
             return
         }
-
-        statusText.text = "Memeriksa kode..."
-
-        val document = db.collection("pairings").document(code)
-
-        document.get()
-            .addOnSuccessListener { snapshot ->
-
-                if (!snapshot.exists()) {
-                    statusText.text = "Kode tidak ditemukan atau kedaluwarsa"
+        statusText.text = "Memeriksa kode Parent..."
+        db.collection("parentPairingCodes").document(parentCode).get()
+            .addOnSuccessListener { parentSnapshot ->
+                if (!parentSnapshot.exists()) {
+                    statusText.text = "Kode Parent tidak ditemukan."
                     return@addOnSuccessListener
                 }
-
-                val expiresAt = snapshot.getTimestamp("expiresAt")
-                val childUid = snapshot.getString("childUid")
-                val parentUid = snapshot.getString("parentUid")
-
-                if (parentUid == uid) {
-                    statusText.text = "Gunakan HP anak untuk memasangkan"
+                val parentUid = parentSnapshot.getString("parentUid")
+                if (parentUid.isNullOrBlank() || parentUid == uid) {
+                    statusText.text = "Gunakan kode Parent pada HP anak."
                     return@addOnSuccessListener
                 }
-
-                if (expiresAt == null ||
-                    expiresAt.toDate().time <= System.currentTimeMillis()
-                ) {
-                    statusText.text = "Kode sudah kedaluwarsa"
-                    return@addOnSuccessListener
-                }
-
-                if (!childUid.isNullOrEmpty()) {
-                    statusText.text = "Kode sudah digunakan"
-                    return@addOnSuccessListener
-                }
-
-                document.update("childUid", uid)
-                    .addOnSuccessListener {
-
-                        // Save the new code first so consent synchronization targets this pairing.
-                        savePairing(code, "child")
-                        // Restore previously approved feature consents only when the same parent
-                        // account is verified. Android runtime/special permissions are never reset.
-                        // Consent callbacks can start gallery P2P only after child mode is active.
-                        currentRole = "child"
-                        prepareChildConsentsForPairing(parentUid)
-
-                        codeText.text = code
-                        showChildConnectedScreen()
-                        watchChildPairingRemoval(code)
-                        statusText.text = "Berhasil dipasangkan • menunggu perintah audio dari orang tua"
-
-                        refreshFcmToken()
-                        ensureChildConversationServiceReady()
-                    }
-                    .addOnFailureListener { error ->
-
-                        statusText.text = "Gagal memasangkan perangkat"
-
-                        Toast.makeText(
-                            this,
-                            error.localizedMessage ?: "Terjadi kesalahan",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+                if (recoveryCode.isNullOrBlank()) createChildDevicePairing(parentCode, parentUid, uid)
+                else restoreChildDevicePairing(parentUid, uid, recoveryCode)
             }
             .addOnFailureListener { error ->
+                statusText.text = "Gagal memeriksa kode Parent"
+                Toast.makeText(this, error.localizedMessage ?: "Periksa koneksi dan aturan Firestore.", Toast.LENGTH_LONG).show()
+            }
+    }
 
-                statusText.text = "Gagal memeriksa kode"
+    private fun createChildDevicePairing(parentCode: String, parentUid: String, childUid: String, attempt: Int = 0) {
+        if (attempt >= 10) {
+            statusText.text = "Gagal membuat identitas perangkat unik. Coba lagi."
+            return
+        }
+        statusText.text = "Mendaftarkan perangkat baru..."
+        val pairingId = generateCode()
+        val deviceUuid = generateDeviceUuid()
+        val recoveryCode = generateRecoveryCode()
+        val recoveryHash = hashRecoveryCode(recoveryCode)
+        val pairingRef = db.collection("pairings").document(pairingId)
+        val recoveryRef = db.collection("deviceRecoveries").document(recoveryHash)
+        db.runTransaction { transaction ->
+            if (transaction.get(pairingRef).exists() || transaction.get(recoveryRef).exists()) false else {
+                transaction.set(pairingRef, mapOf(
+                    "parentUid" to parentUid,
+                    "childUid" to childUid,
+                    "deviceUuid" to deviceUuid,
+                    "parentCode" to parentCode,
+                    "recoveryHash" to recoveryHash,
+                    "createdAt" to Timestamp.now()
+                ))
+                transaction.set(recoveryRef, mapOf(
+                    "parentUid" to parentUid,
+                    "pairingId" to pairingId,
+                    "deviceUuid" to deviceUuid,
+                    "childUid" to childUid,
+                    "createdAt" to Timestamp.now()
+                ))
+                true
+            }
+        }.addOnSuccessListener { created ->
+            if (created) {
+                getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                    .putString("child_device_uuid", deviceUuid)
+                    .putString("child_recovery_code", recoveryCode)
+                    .apply()
+                completeChildPairing(pairingId, parentUid, recoveryCode)
+                showRecoveryCodeOnce(recoveryCode)
+            } else createChildDevicePairing(parentCode, parentUid, childUid, attempt + 1)
+        }.addOnFailureListener { error ->
+            statusText.text = "Gagal mendaftarkan perangkat"
+            Toast.makeText(this, error.localizedMessage ?: "Periksa izin Firestore.", Toast.LENGTH_LONG).show()
+        }
+    }
 
-                Toast.makeText(
-                    this,
-                    error.localizedMessage ?: "Terjadi kesalahan",
-                    Toast.LENGTH_LONG
-                ).show()
+    private fun restoreChildDevicePairing(parentUid: String, childUid: String, recoveryCode: String) {
+        statusText.text = "Memulihkan identitas perangkat..."
+        val recoveryHash = hashRecoveryCode(recoveryCode)
+        db.collection("deviceRecoveries").document(recoveryHash).get()
+            .addOnSuccessListener { recoverySnapshot ->
+                val savedParentUid = recoverySnapshot.getString("parentUid")
+                val pairingId = recoverySnapshot.getString("pairingId")
+                val deviceUuid = recoverySnapshot.getString("deviceUuid")
+                if (!recoverySnapshot.exists() || savedParentUid != parentUid || pairingId.isNullOrBlank() || deviceUuid.isNullOrBlank()) {
+                    statusText.text = "Kode pemulihan tidak cocok dengan kode Parent ini."
+                    return@addOnSuccessListener
+                }
+                val pairingRef = db.collection("pairings").document(pairingId)
+                pairingRef.get().addOnSuccessListener { pairingSnapshot ->
+                    if (!pairingSnapshot.exists() || pairingSnapshot.getString("parentUid") != parentUid ||
+                        pairingSnapshot.getString("deviceUuid") != deviceUuid || pairingSnapshot.getString("recoveryHash") != recoveryHash) {
+                        statusText.text = "Data perangkat lama tidak ditemukan atau sudah dilepas."
+                        return@addOnSuccessListener
+                    }
+                    pairingRef.update("childUid", childUid).addOnSuccessListener {
+                        getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                            .putString("child_device_uuid", deviceUuid)
+                            .putString("child_recovery_code", recoveryCode)
+                            .apply()
+                        completeChildPairing(pairingId, parentUid, recoveryCode)
+                        Toast.makeText(this, "Identitas perangkat lama berhasil dipulihkan.", Toast.LENGTH_LONG).show()
+                    }.addOnFailureListener { error ->
+                        statusText.text = "Pemulihan ditolak oleh Firestore"
+                        Toast.makeText(this, error.localizedMessage ?: "Periksa izin pemulihan Firestore.", Toast.LENGTH_LONG).show()
+                    }
+                }.addOnFailureListener { error ->
+                    statusText.text = "Gagal membaca data perangkat lama"
+                    Toast.makeText(this, error.localizedMessage ?: "Periksa koneksi.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .addOnFailureListener { error ->
+                statusText.text = "Gagal memeriksa kode pemulihan"
+                Toast.makeText(this, error.localizedMessage ?: "Periksa koneksi.", Toast.LENGTH_LONG).show()
             }
     }
 
