@@ -7,6 +7,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import androidx.lifecycle.LifecycleService
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
 import livekit.org.webrtc.CameraXHelper
 import livekit.org.webrtc.CameraXProvider
 import io.livekit.android.room.track.video.CameraCapturerUtils
@@ -107,6 +112,7 @@ class RemoteCameraService : LifecycleService() {
     private var cameraXProvider: CameraXProvider? = null
     private var cameraStopJob: Job? = null
     private var flashStopJob: Job? = null
+    private var exposureLockJob: Job? = null
     @Volatile private var flashEnabled = false
     private var roomEventsJob: Job? = null
     private var reconnectJob: Job? = null
@@ -429,6 +435,7 @@ class RemoteCameraService : LifecycleService() {
                     if (!published) {
                         throw IllegalStateException("LiveKit gagal menerbitkan kamera")
                     }
+                    scheduleCameraExposurePolicy(track, cameraResolution)
                 } catch (error: Exception) {
                     cameraTrack = null
 
@@ -622,6 +629,49 @@ class RemoteCameraService : LifecycleService() {
         }
     }
 
+    /**
+     * Keep CameraX auto-exposure active while the scene settles, then lock the
+     * converged exposure only for 360p. Other resolutions stay in normal AE mode.
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun scheduleCameraExposurePolicy(track: LocalVideoTrack, resolution: String) {
+        exposureLockJob?.cancel()
+        exposureLockJob = scope.launch {
+            try {
+                var camera = track.capturer.getCameraX()?.value
+                var attempts = 0
+                while (camera == null && attempts < 16) {
+                    delay(200)
+                    camera = track.capturer.getCameraX()?.value
+                    attempts++
+                }
+                val activeCamera = camera ?: return@launch
+                val aeLockAvailable = Camera2CameraInfo.from(activeCamera.cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
+                if (!aeLockAvailable) return@launch
+
+                val camera2Control = Camera2CameraControl.from(activeCamera.cameraControl)
+                camera2Control.setCaptureRequestOptions(
+                    CaptureRequestOptions.Builder()
+                        .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, false)
+                        .build()
+                )
+                if (resolution != "360") return@launch
+
+                // Give the camera a short window to adapt to the current lighting.
+                delay(1800)
+                if (cameraTrack !== track || cameraResolution != "360") return@launch
+                camera2Control.setCaptureRequestOptions(
+                    CaptureRequestOptions.Builder()
+                        .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
+                        .build()
+                )
+            } catch (_: Exception) {
+                // AE lock is optional; never interrupt camera publishing on unsupported devices.
+            }
+        }
+    }
+
     private fun setCameraTorch(enabled: Boolean) {
         val track = cameraTrack
         if (!enabled) {
@@ -773,6 +823,7 @@ class RemoteCameraService : LifecycleService() {
 
                     if (!participant.publishVideoTrack(newTrack)) throw IllegalStateException("LiveKit gagal menerbitkan kamera pada resolusi baru")
                     cameraTrack = newTrack
+                    scheduleCameraExposurePolicy(newTrack, resolution)
                     updateNotification("KAMERA AKTIF • resolusi " + resolution + "p")
                 } catch (error: Exception) {
 
@@ -796,6 +847,7 @@ class RemoteCameraService : LifecycleService() {
                     startCamera(null, facing)
                 } else {
                     track.switchCamera(position = if (facing == "front") CameraPosition.FRONT else CameraPosition.BACK)
+                    scheduleCameraExposurePolicy(track, cameraResolution)
                     val side = if (facing == "front") "depan" else "belakang"
                     updateNotification("Kamera " + side + " aktif")
                 }
@@ -807,6 +859,8 @@ class RemoteCameraService : LifecycleService() {
 
     private fun stopCamera(message: String) {
 
+        exposureLockJob?.cancel()
+        exposureLockJob = null
         setCameraTorch(false)
         cameraStopJob?.cancel()
         cameraStopJob = null
@@ -832,6 +886,8 @@ class RemoteCameraService : LifecycleService() {
         setCameraTorch(false)
         flashStopJob?.cancel()
         flashStopJob = null
+        exposureLockJob?.cancel()
+        exposureLockJob = null
         reconnectJob?.cancel()
         reconnectJob = null
         roomEventsJob?.cancel()
@@ -965,6 +1021,8 @@ class RemoteCameraService : LifecycleService() {
                 try { activeRoom.disconnect() } finally { activeRoom.release() }
             }
         }
+        exposureLockJob?.cancel()
+        exposureLockJob = null
         cameraXProvider?.let { CameraCapturerUtils.unregisterCameraProvider(it) }
         cameraXProvider = null
         super.onDestroy()
