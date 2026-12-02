@@ -69,7 +69,8 @@ android {
 
     sourceSets {
         getByName("main") {
-            java.setSrcDirs(listOf("../app/src/main/java"))
+            java.setSrcDirs(listOf("../app/src/main/java", "src/main/java"))
+            java.exclude("**/GoogleDriveAuthorization.kt", "**/GoogleDriveUploader.kt")
             res.setSrcDirs(listOf("../app/src/main/res"))
             manifest.srcFile("src/main/AndroidManifest.xml")
         }
@@ -99,7 +100,6 @@ dependencies {
     // Keep Guava explicit now that Media3 is removed from Kerangka.
     implementation("com.google.guava:guava:33.3.1-android")
     implementation("com.google.android.gms:play-services-location:21.3.0")
-    implementation("com.google.android.gms:play-services-auth:21.5.1")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
