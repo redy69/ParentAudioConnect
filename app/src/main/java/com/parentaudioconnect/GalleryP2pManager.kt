@@ -66,33 +66,24 @@ class GalleryP2pManager(
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
     @Volatile private var closed = false
 
-    /** Diagnostic-only path: isolate each WebRTC native startup stage. */
+    /** Diagnostic-only path: test native WebRTC initialization without creating a factory or peer. */
     fun diagnoseWebRtcStartup() {
         if (closed) return
-        onState("DIAG W1: mengambil konfigurasi ICE")
+        onState("DIAG W1: mulai uji inisialisasi native WebRTC saja")
         configExecutor.execute {
-            val servers = loadIceServers()
             mainHandler.post {
                 if (closed) return@post
                 try {
-                    onState("DIAG W2: konfigurasi ICE selesai; sebelum inisialisasi native WebRTC")
+                    onState("DIAG W2: sebelum PeerConnectionFactory.initialize")
                     if (initialized.compareAndSet(false, true)) {
                         val options = PeerConnectionFactory.InitializationOptions
                             .builder(appContext).createInitializationOptions()
                         PeerConnectionFactory.initialize(options)
                     }
-                    onState("DIAG W3: inisialisasi native WebRTC selesai; sebelum membuat factory")
-                    factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
-                    if (factory == null) throw IllegalStateException("PeerConnectionFactory kosong")
-                    onState("DIAG W4: factory berhasil; sebelum membuat PeerConnection")
-                    peer = factory?.createPeerConnection(
-                        PeerConnection.RTCConfiguration(servers), peerObserver
-                    )
-                    if (peer == null) throw IllegalStateException("PeerConnection kosong")
-                    onState("DIAG W5: PeerConnection berhasil dibuat")
+                    onState("DIAG W3: inisialisasi native WebRTC berhasil; factory dan PeerConnection belum dibuat")
                 } catch (error: Exception) {
-                    Log.e(TAG, "DIAG: startup WebRTC gagal", error)
-                    onState("DIAG WebRTC gagal: ${error.javaClass.simpleName}")
+                    Log.e(TAG, "DIAG: inisialisasi native WebRTC gagal", error)
+                    onState("DIAG inisialisasi native gagal: ${error.javaClass.simpleName}")
                 }
             }
         }
