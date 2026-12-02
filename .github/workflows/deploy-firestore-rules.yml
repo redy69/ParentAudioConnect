@@ -2,6 +2,13 @@ name: Deploy SantetHP Firestore Rules
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/santethp-360p-adaptive-exposure
+    paths:
+      - "firestore.rules"
+      - "firebase.json"
+      - ".github/workflows/deploy-firestore-rules.yml"
 
 permissions:
   contents: read
@@ -11,24 +18,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy-firestore-rules:
+  validate-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Java for Firestore Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Firestore Rules test dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Validate Firestore Rules in emulator
+        run: npx firebase emulators:exec --project demo-santethp --only firestore "npm run test:rules"
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install Firebase CLI
-        run: npm install --global firebase-tools
-
-      - name: Deploy Firestore rules only
-        run: firebase deploy --only firestore:rules --project parentaudioconnect --non-interactive
+      - name: Deploy Firestore rules only to ParentAudioConnect
+        run: npx firebase deploy --only firestore:rules --project parentaudioconnect --non-interactive
