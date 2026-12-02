@@ -1,4 +1,4 @@
-name: Build Kerangka Child APK
+name: Build Kerangka Child APK # parent-only Drive separation validation
 
 on:
   workflow_dispatch:
