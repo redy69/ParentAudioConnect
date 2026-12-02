@@ -139,6 +139,11 @@ class GalleryP2pManager(
      * key is injected at build time; TURN username/password are never stored in source.
      * If Metered is temporarily unavailable, preserve the existing STUN path.
      */
+    /**
+     * TEMPORARY ISOLATION: stages 3 and 4 are deliberately disabled.
+     * This path loads ICE configuration and runs native WebRTC initialization only.
+     * Do not create PeerConnectionFactory or PeerConnection until stage 2 is verified safe.
+     */
     private fun initializePeer(onReady: () -> Unit) {
         configExecutor.execute {
             val servers = loadIceServers()
@@ -150,16 +155,10 @@ class GalleryP2pManager(
                             .builder(appContext).createInitializationOptions()
                         PeerConnectionFactory.initialize(options)
                     }
-                    factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
-                    peer = factory?.createPeerConnection(
-                        PeerConnection.RTCConfiguration(servers),
-                        peerObserver
-                    )
-                    if (peer == null) throw IllegalStateException("Mesin P2P tidak dapat dibuat")
-                    onReady()
+                    onState("TAHAP 2 BERHASIL: native WebRTC terinisialisasi; tahap 3 dan 4 masih dinonaktifkan")
                 } catch (error: Exception) {
-                    Log.e(TAG, "Gagal membuat PeerConnection", error)
-                    fail("Gagal menyiapkan koneksi galeri: ${error.localizedMessage ?: error.javaClass.simpleName}")
+                    Log.e(TAG, "Gagal inisialisasi native WebRTC tahap 2", error)
+                    fail("Gagal inisialisasi native WebRTC: ${error.localizedMessage ?: error.javaClass.simpleName}")
                     close()
                 }
             }
