@@ -1442,8 +1442,9 @@ private var receivedMp3File: File? = null
         ViewCompat.requestApplyInsets(stickyHeader)
         applyHeaderCustomization()
 
+        // Show recovery report before Firebase/dashboard startup can trigger another failure.
+        showPendingCrashReportPrompt()
         connectFirebase()
-        rootLayout.postDelayed({ showPendingCrashReportPrompt() }, 1800L)
     }
 
     override fun onResume() {
