@@ -15,7 +15,8 @@ import {
   query,
   setDoc,
   updateDoc,
-  where
+  where,
+  writeBatch
 } from "firebase/firestore";
 
 const PROJECT_ID = "demo-santethp";
@@ -597,4 +598,148 @@ test("unpaired user cannot read P2P signaling even when media consent is enabled
   });
   const outsiderDb = testEnv.authenticatedContext("unrelated-user").firestore();
   await assertFails(getDoc(doc(outsiderDb, "pairings", PAIR_CODE, "gallerySignals", "offer-1")));
+});
+
+
+const PARENT_CODE = "23456789";
+const DEVICE_CODE = "ABCDEFGH";
+const DEVICE_UUID = "123e4567-e89b-12d3-a456-426614174000";
+const RECOVERY_HASH = "a".repeat(64);
+
+async function seedPermanentParentCode() {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`parentPairingCodes/${PARENT_CODE}`).set({
+      parentUid: "parent-user",
+      createdAt: Timestamp.now()
+    });
+  });
+}
+
+test("parent can create a permanent numeric Parent code and use it for multiple children", async () => {
+  const db = testEnv.authenticatedContext("parent-user").firestore();
+  await assertSucceeds(setDoc(doc(db, "parentPairingCodes", PARENT_CODE), {
+    parentUid: "parent-user",
+    createdAt: Timestamp.now()
+  }));
+  await assertSucceeds(getDoc(doc(db, "parentPairingCodes", PARENT_CODE)));
+});
+
+test("Parent code must be eight numeric digits and owned by the creator", async () => {
+  const db = testEnv.authenticatedContext("parent-user").firestore();
+  await assertFails(setDoc(doc(db, "parentPairingCodes", "ABCDEFGH"), {
+    parentUid: "parent-user",
+    createdAt: Timestamp.now()
+  }));
+  await assertFails(setDoc(doc(db, "parentPairingCodes", PARENT_CODE), {
+    parentUid: "someone-else",
+    createdAt: Timestamp.now()
+  }));
+});
+
+test("child can resolve a Parent code but cannot list the Parent code collection", async () => {
+  await seedPermanentParentCode();
+  const db = testEnv.authenticatedContext("new-child").firestore();
+  await assertSucceeds(getDoc(doc(db, "parentPairingCodes", PARENT_CODE)));
+  await assertFails(getDocs(collection(db, "parentPairingCodes")));
+});
+
+test("child can create a separate device record and recovery mapping without parent approval", async () => {
+  await seedPermanentParentCode();
+  const db = testEnv.authenticatedContext("new-child").firestore();
+  const batch = writeBatch(db);
+  batch.set(doc(db, "pairings", DEVICE_CODE), {
+    parentUid: "parent-user",
+    childUid: "new-child",
+    deviceUuid: DEVICE_UUID,
+    parentCode: PARENT_CODE,
+    recoveryHash: RECOVERY_HASH,
+    createdAt: Timestamp.now()
+  });
+  batch.set(doc(db, "deviceRecoveries", RECOVERY_HASH), {
+    parentUid: "parent-user",
+    pairingId: DEVICE_CODE,
+    deviceUuid: DEVICE_UUID,
+    childUid: "new-child",
+    createdAt: Timestamp.now()
+  });
+  await assertSucceeds(batch.commit());
+});
+
+test("parent can list all child device records connected using the same permanent code", async () => {
+  await seedPermanentParentCode();
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`pairings/${DEVICE_CODE}`).set({
+      parentUid: "parent-user",
+      childUid: "child-one",
+      deviceUuid: DEVICE_UUID,
+      parentCode: PARENT_CODE,
+      recoveryHash: RECOVERY_HASH,
+      createdAt: Timestamp.now()
+    });
+    await context.firestore().doc("pairings/BCDEFGHJ").set({
+      parentUid: "parent-user",
+      childUid: "child-two",
+      deviceUuid: "123e4567-e89b-12d3-a456-426614174001",
+      parentCode: PARENT_CODE,
+      recoveryHash: "b".repeat(64),
+      createdAt: Timestamp.now()
+    });
+  });
+  const db = testEnv.authenticatedContext("parent-user").firestore();
+  const ownDevices = query(collection(db, "pairings"), where("parentUid", "==", "parent-user"));
+  await assertSucceeds(getDocs(ownDevices));
+});
+
+test("device recovery code restores the same pairing identity for a new anonymous UID", async () => {
+  await seedPermanentParentCode();
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`pairings/${DEVICE_CODE}`).set({
+      parentUid: "parent-user",
+      childUid: "old-anonymous-uid",
+      deviceUuid: DEVICE_UUID,
+      parentCode: PARENT_CODE,
+      recoveryHash: RECOVERY_HASH,
+      createdAt: Timestamp.now()
+    });
+    await context.firestore().doc(`deviceRecoveries/${RECOVERY_HASH}`).set({
+      parentUid: "parent-user",
+      pairingId: DEVICE_CODE,
+      deviceUuid: DEVICE_UUID,
+      childUid: "old-anonymous-uid",
+      createdAt: Timestamp.now()
+    });
+  });
+  const restoredDb = testEnv.authenticatedContext("new-anonymous-uid").firestore();
+  await assertSucceeds(getDoc(doc(restoredDb, "pairings", DEVICE_CODE)));
+  await assertSucceeds(updateDoc(doc(restoredDb, "pairings", DEVICE_CODE), {
+    childUid: "new-anonymous-uid"
+  }));
+});
+
+test("unrelated child cannot read or reclaim a device without its recovery code", async () => {
+  await seedPermanentParentCode();
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`pairings/${DEVICE_CODE}`).set({
+      parentUid: "parent-user",
+      childUid: "old-anonymous-uid",
+      deviceUuid: DEVICE_UUID,
+      parentCode: PARENT_CODE,
+      recoveryHash: RECOVERY_HASH,
+      createdAt: Timestamp.now()
+    });
+  });
+  const outsiderDb = testEnv.authenticatedContext("outsider").firestore();
+  await assertFails(getDoc(doc(outsiderDb, "pairings", DEVICE_CODE)));
+  await assertFails(updateDoc(doc(outsiderDb, "pairings", DEVICE_CODE), {
+    childUid: "outsider"
+  }));
+});
+
+test("legacy one-time pairing documents remain readable and claimable", async () => {
+  await seedUnclaimedPairing();
+  const db = testEnv.authenticatedContext("legacy-child").firestore();
+  await assertSucceeds(getDoc(doc(db, "pairings", PAIR_CODE)));
+  await assertSucceeds(updateDoc(doc(db, "pairings", PAIR_CODE), {
+    childUid: "legacy-child"
+  }));
 });
