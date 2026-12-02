@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/kerangka-child-app
+      - feature/kerangka-parent-separation
 
 permissions:
   contents: write
