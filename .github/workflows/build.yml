@@ -15,6 +15,7 @@ on:
       - ui/dark-emerald-glass-dashboard
       - feature/live-camera-environment-audio
       - feature/camera-audio-separate-projection
+      - feature/santethp-360p-adaptive-exposure
       - feature/gallery-turn-fallback
 
 permissions:
