@@ -66,6 +66,23 @@ class GalleryP2pManager(
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
     @Volatile private var closed = false
 
+    /**
+     * Diagnostic-only path: exercise ICE configuration retrieval without
+     * initializing WebRTC native code or creating a PeerConnection.
+     */
+    fun diagnoseIceConfiguration() {
+        if (closed) return
+        onState("DIAG ICE: mulai mengambil konfigurasi; WebRTC belum dijalankan")
+        configExecutor.execute {
+            val servers = loadIceServers()
+            mainHandler.post {
+                if (!closed) {
+                    onState("DIAG ICE: konfigurasi selesai (${servers.size} server); WebRTC tidak dijalankan")
+                }
+            }
+        }
+    }
+
     fun start() {
         if (closed) return
         if (localUid.isNullOrBlank()) {
