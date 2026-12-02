@@ -630,8 +630,9 @@ class RemoteCameraService : LifecycleService() {
     }
 
     /**
-     * Keep CameraX auto-exposure active while the scene settles, then lock the
-     * converged exposure only for 360p. Other resolutions stay in normal AE mode.
+     * Keep auto-exposure active on devices whose Camera2 AE-lock behavior is
+     * unreliable (notably Redmi Note 8 Pro). Other supported devices retain
+     * the existing 360p settle-then-lock behavior.
      */
     @OptIn(ExperimentalCamera2Interop::class)
     private fun scheduleCameraExposurePolicy(track: LocalVideoTrack, resolution: String) {
@@ -646,19 +647,29 @@ class RemoteCameraService : LifecycleService() {
                     attempts++
                 }
                 val activeCamera = camera ?: return@launch
-                val aeLockAvailable = Camera2CameraInfo.from(activeCamera.cameraInfo)
-                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
-                if (!aeLockAvailable) return@launch
-
                 val camera2Control = Camera2CameraControl.from(activeCamera.cameraControl)
+
+                // Always explicitly release a previously applied AE lock first.
+                // Do this before checking the advertised capability: some devices
+                // report Camera2 characteristics inconsistently across camera sessions.
                 camera2Control.setCaptureRequestOptions(
                     CaptureRequestOptions.Builder()
                         .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, false)
                         .build()
                 )
-                if (resolution != "360") return@launch
 
-                // Give the camera a short window to adapt to the current lighting.
+                // Redmi Note 8 Pro must keep continuous auto-exposure for now.
+                // Avoid applying AE_LOCK=true because it can freeze the exposure
+                // before this device has actually converged.
+                val deviceModel = Build.MODEL.lowercase()
+                if (deviceModel.contains("redmi note 8 pro")) return@launch
+
+                if (resolution != "360") return@launch
+                val aeLockAvailable = Camera2CameraInfo.from(activeCamera.cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
+                if (!aeLockAvailable) return@launch
+
+                // Preserve the already-working behavior on other supported devices.
                 delay(1800)
                 if (cameraTrack !== track || cameraResolution != "360") return@launch
                 camera2Control.setCaptureRequestOptions(
