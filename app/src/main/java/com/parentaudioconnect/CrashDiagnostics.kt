@@ -6,16 +6,13 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
-import android.util.Base64
 import android.util.Log
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.zip.GZIPOutputStream
 
 /**
  * Keeps a small local record of fatal app errors so they can be shared after
@@ -145,30 +142,8 @@ object CrashDiagnostics {
             exits.filter { it.timestamp > lastRecorded && it.reason in relevantReasons }
                 .sortedBy { it.timestamp }
                 .forEach { info ->
-                    // Preserve native tombstone protobuf data in a compact transport-safe form.
-                    // It is GZIP-compressed and Base64-encoded so it can be shared in the crash report.
-                    val tracePayload = if (info.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE) {
-                        try {
-                            val rawTrace = info.traceInputStream?.use { it.readBytes() }
-                            if (rawTrace == null || rawTrace.isEmpty()) {
-                                "tidak tersedia"
-                            } else {
-                                val compressed = ByteArrayOutputStream().also { output ->
-                                    GZIPOutputStream(output).use { gzip -> gzip.write(rawTrace) }
-                                }.toByteArray()
-                                if (compressed.size > 120 * 1024) {
-                                    "terlalu besar untuk disertakan (${compressed.size} byte terkompresi)"
-                                } else {
-                                    Base64.encodeToString(compressed, Base64.NO_WRAP)
-                                }
-                            }
-                        } catch (error: Exception) {
-                            "gagal dibaca: ${error.javaClass.simpleName}: ${error.message}"
-                        }
-                    } else {
-                        try { info.traceInputStream?.close() } catch (_: Exception) { }
-                        "tidak diambil untuk alasan keluar ini"
-                    }
+                    // Keep startup recovery lightweight; native trace extraction is deferred.
+                    val tracePayload = "ditunda agar layar pemulihan tetap ringan"
                     val role = prefs.getString("pair_role", "belum dipilih") ?: "belum dipilih"
                     val activity = prefs.getString("crash_diag_last_activity", "tidak diketahui")
                         ?: "tidak diketahui"
@@ -196,7 +171,7 @@ object CrashDiagnostics {
                         Proses: ${info.processName}
                         Status: ${info.status}
                         Kepentingan proses: ${info.importance}
-                        Jejak sistem GZIP+Base64 (dekode GZIP sebelum analisis):
+                        Jejak sistem native:
                         $tracePayload
                         """.trimIndent()
                     )
