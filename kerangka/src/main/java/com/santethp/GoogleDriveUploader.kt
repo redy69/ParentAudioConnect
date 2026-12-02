@@ -18,6 +18,18 @@ class GoogleDriveUploader(private val accessToken: String) {
         fun onProgress(sentBytes: Long, totalBytes: Long)
     }
 
+    fun ensureBackupFolder(): String {
+        throw UnsupportedOperationException("Google Drive hanya tersedia di aplikasi orang tua.")
+    }
+
+    fun ensureChildFolder(childKey: String, displayName: String, rootFolderId: String): String {
+        throw UnsupportedOperationException("Google Drive hanya tersedia di aplikasi orang tua.")
+    }
+
+    fun ensureMediaFolder(childKey: String, mediaType: String, childFolderId: String): String {
+        throw UnsupportedOperationException("Google Drive hanya tersedia di aplikasi orang tua.")
+    }
+
     fun renameFolder(folderId: String, newName: String): String {
         throw UnsupportedOperationException("Google Drive hanya tersedia di aplikasi orang tua.")
     }
