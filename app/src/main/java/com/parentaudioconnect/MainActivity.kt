@@ -1472,8 +1472,15 @@ private var receivedMp3File: File? = null
                 childPrefs.getBoolean("child_parent_media_receive_consent", false) &&
                 !childPrefs.getBoolean("child_parent_media_server_confirmed", false)
             ) {
+                // Do not auto-restart the receive-only P2P diagnostic service on app launch.
+                // It previously crashed at startup and prevented the recovery report from opening.
                 updateParentMediaReceiveConsentOnServer(true)
-                startChildGalleryP2pIfAllowed()
+            } else if (
+                childPrefs.getBoolean("child_parent_media_receive_consent", false) &&
+                !childPrefs.getBoolean("child_gallery_sharing_enabled", false) &&
+                !childPrefs.getBoolean("child_drive_backup_consent", false)
+            ) {
+                // Receive-only mode is deliberately left stopped on relaunch for crash recovery.
             } else {
                 startChildGalleryP2pIfAllowed()
             }
