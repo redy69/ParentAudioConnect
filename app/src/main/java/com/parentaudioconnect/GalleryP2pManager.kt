@@ -66,18 +66,33 @@ class GalleryP2pManager(
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
     @Volatile private var closed = false
 
-    /**
-     * Diagnostic-only path: exercise ICE configuration retrieval without
-     * initializing WebRTC native code or creating a PeerConnection.
-     */
-    fun diagnoseIceConfiguration() {
+    /** Diagnostic-only path: isolate each WebRTC native startup stage. */
+    fun diagnoseWebRtcStartup() {
         if (closed) return
-        onState("DIAG ICE: mulai mengambil konfigurasi; WebRTC belum dijalankan")
+        onState("DIAG W1: mengambil konfigurasi ICE")
         configExecutor.execute {
             val servers = loadIceServers()
             mainHandler.post {
-                if (!closed) {
-                    onState("DIAG ICE: konfigurasi selesai (${servers.size} server); WebRTC tidak dijalankan")
+                if (closed) return@post
+                try {
+                    onState("DIAG W2: konfigurasi ICE selesai; sebelum inisialisasi native WebRTC")
+                    if (initialized.compareAndSet(false, true)) {
+                        val options = PeerConnectionFactory.InitializationOptions
+                            .builder(appContext).createInitializationOptions()
+                        PeerConnectionFactory.initialize(options)
+                    }
+                    onState("DIAG W3: inisialisasi native WebRTC selesai; sebelum membuat factory")
+                    factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+                    if (factory == null) throw IllegalStateException("PeerConnectionFactory kosong")
+                    onState("DIAG W4: factory berhasil; sebelum membuat PeerConnection")
+                    peer = factory?.createPeerConnection(
+                        PeerConnection.RTCConfiguration(servers), peerObserver
+                    )
+                    if (peer == null) throw IllegalStateException("PeerConnection kosong")
+                    onState("DIAG W5: PeerConnection berhasil dibuat")
+                } catch (error: Exception) {
+                    Log.e(TAG, "DIAG: startup WebRTC gagal", error)
+                    onState("DIAG WebRTC gagal: ${error.javaClass.simpleName}")
                 }
             }
         }
