@@ -95,10 +95,24 @@ class ChildGalleryP2pService : Service() {
         // what terminates the app. File receiving is intentionally paused here.
         val receiveOnlyMode = parentReceiveConsent && !galleryConsent && !backupConsent
         if (receiveOnlyMode) {
+            // Diagnostic stage 2: start WebRTC transport only. Deliberately
+            // omit both media protocols so we can distinguish native/WebRTC
+            // startup from protocol construction and MediaStore observation.
             stopTransport()
-            val diagnosticMessage = "DIAGNOSIS: persetujuan penerimaan aktif; mesin P2P sementara tidak dijalankan"
-            Log.w(TAG, diagnosticMessage)
-            updateNotification(diagnosticMessage)
+            activePairingCode = code
+            val diagnosticManager = GalleryP2pManager(
+                context = applicationContext,
+                pairingCode = code,
+                localRole = GalleryP2pManager.Role.CHILD,
+                onState = { message ->
+                    Log.i(TAG, message)
+                    updateNotification("DIAGNOSIS P2P: $message")
+                },
+                onData = { _, _ -> }
+            )
+            manager = diagnosticManager
+            diagnosticManager.start()
+            updateNotification("DIAGNOSIS: mesin WebRTC saja sedang diuji; protokol galeri belum dijalankan")
             return START_STICKY
         }
 
