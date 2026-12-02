@@ -58,12 +58,10 @@ android {
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            // Match the known-stable SantetHP release packaging while isolating
+            // the native WebRTC crash. Keep JNI/native bridge classes untouched.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 
