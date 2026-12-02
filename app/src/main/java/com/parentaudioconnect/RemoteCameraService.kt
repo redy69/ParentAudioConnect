@@ -630,9 +630,9 @@ class RemoteCameraService : LifecycleService() {
     }
 
     /**
-     * Keep auto-exposure active on devices whose Camera2 AE-lock behavior is
-     * unreliable (notably Redmi Note 8 Pro). Other supported devices retain
-     * the existing 360p settle-then-lock behavior.
+     * Apply a modest positive exposure compensation on every resolution and
+     * camera, allow AE a short settling window, then lock the settled exposure
+     * when the active camera advertises AE-lock support.
      */
     @OptIn(ExperimentalCamera2Interop::class)
     private fun scheduleCameraExposurePolicy(track: LocalVideoTrack, resolution: String) {
@@ -649,36 +649,47 @@ class RemoteCameraService : LifecycleService() {
                 val activeCamera = camera ?: return@launch
                 val camera2Control = Camera2CameraControl.from(activeCamera.cameraControl)
 
-                // Always explicitly release a previously applied AE lock first.
-                // Do this before checking the advertised capability: some devices
-                // report Camera2 characteristics inconsistently across camera sessions.
+                // Start each session with continuous AE; this also releases a lock
+                // left by a previous resolution or front/back camera session.
                 camera2Control.setCaptureRequestOptions(
                     CaptureRequestOptions.Builder()
                         .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, false)
                         .build()
                 )
 
-                // Redmi Note 8 Pro must keep continuous auto-exposure for now.
-                // Avoid applying AE_LOCK=true because it can freeze the exposure
-                // before this device has actually converged.
-                val deviceModel = Build.MODEL.lowercase()
-                if (deviceModel.contains("redmi note 8 pro")) return@launch
+                // Lift the image slightly (normally one exposure-compensation step,
+                // commonly around +1/3 EV). Respect each camera's supported range.
+                val compensationRange = activeCamera.cameraInfo.exposureState.exposureCompensationRange
+                val brightIndex = when {
+                    compensationRange.contains(1) -> 1
+                    compensationRange.upper > 0 -> compensationRange.upper
+                    else -> 0
+                }
+                if (brightIndex > 0) {
+                    try {
+                        activeCamera.cameraControl
+                            .setExposureCompensationIndex(brightIndex)
+                            .get(2, java.util.concurrent.TimeUnit.SECONDS)
+                    } catch (_: Exception) {
+                        // Keep normal AE if exposure compensation is unsupported by this camera.
+                    }
+                }
 
-                if (resolution != "360") return@launch
+                // Give AE a shorter but useful settling period before locking.
+                delay(1200)
+                if (cameraTrack !== track || cameraResolution != resolution) return@launch
+
                 val aeLockAvailable = Camera2CameraInfo.from(activeCamera.cameraInfo)
                     .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
                 if (!aeLockAvailable) return@launch
 
-                // Preserve the already-working behavior on other supported devices.
-                delay(1800)
-                if (cameraTrack !== track || cameraResolution != "360") return@launch
                 camera2Control.setCaptureRequestOptions(
                     CaptureRequestOptions.Builder()
                         .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
                         .build()
                 )
             } catch (_: Exception) {
-                // AE lock is optional; never interrupt camera publishing on unsupported devices.
+                // Exposure controls are best-effort; never interrupt camera publishing.
             }
         }
     }
