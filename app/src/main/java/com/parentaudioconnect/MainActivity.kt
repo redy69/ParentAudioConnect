@@ -5480,7 +5480,11 @@ private var receivedMp3File: File? = null
     }
 
     private fun showPermanentParentCode(code: String) {
-        savePairing(code, "parent")
+        getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+            .putString("pair_role", "parent")
+            .remove("pair_code")
+            .apply()
+        ChildDeviceStatusWorker.cancel(this)
         currentRole = "parent"
         pendingPairingCode = code
         showPairingCodeScreen()
