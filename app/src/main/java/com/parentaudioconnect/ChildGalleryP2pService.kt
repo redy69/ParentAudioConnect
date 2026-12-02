@@ -88,25 +88,20 @@ class ChildGalleryP2pService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        // TEMPORARY DIAGNOSTIC: receiving-only consent currently starts the
-        // entire gallery P2P stack (WebRTC + MediaStore observer), even though
-        // this mode only needs the inbound-file protocol. Keep the consent and
-        // foreground-service path alive while isolating whether P2P startup is
-        // what terminates the app. File receiving is intentionally paused here.
+        // TEMPORARY DIAGNOSTIC: test GalleryP2pManager.start() without
+        // constructing either media protocol or starting gallery scanning.
         val receiveOnlyMode = parentReceiveConsent && !galleryConsent && !backupConsent
         if (receiveOnlyMode) {
             stopTransport()
+            updateNotification("DIAG 1/3: sebelum membuat objek P2P")
 
-            // Isolate the synchronous GalleryP2pManager constructor from start(),
-            // which initializes WebRTC and registers Firestore listeners.
-            updateNotification("DIAG 1/3: sebelum membuat objek P2P; mesin belum dijalankan")
             val diagnosticManager = try {
                 GalleryP2pManager(
                     context = applicationContext,
                     pairingCode = code,
                     localRole = GalleryP2pManager.Role.CHILD,
                     onState = { message ->
-                        Log.i(TAG, message)
+                        Log.i(TAG, "DIAG P2P: $message")
                         updateNotification("DIAG P2P: $message")
                     },
                     onData = { _, _ -> }
@@ -117,9 +112,17 @@ class ChildGalleryP2pService : Service() {
                 return START_STICKY
             }
 
-            updateNotification("DIAG 2/3: objek P2P berhasil dibuat; start() belum dipanggil")
-            diagnosticManager.close()
-            updateNotification("DIAG 3/3: constructor P2P aman; WebRTC belum dijalankan")
+            manager = diagnosticManager
+            activePairingCode = code
+            updateNotification("DIAG 2/3: objek P2P aman; memanggil start()")
+            try {
+                diagnosticManager.start()
+                updateNotification("DIAG 3/3: start() dipanggil; menunggu inisialisasi P2P")
+            } catch (error: Exception) {
+                Log.e(TAG, "DIAG: GalleryP2pManager.start() gagal", error)
+                updateNotification("DIAG: start() gagal: ${error.javaClass.simpleName}")
+                stopTransport()
+            }
             return START_STICKY
         }
 
