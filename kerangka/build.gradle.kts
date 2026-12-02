@@ -98,6 +98,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     // CameraX exposes Guava ListenableFuture in its Kotlin API.
     // Keep Guava explicit now that Media3 is removed from Kerangka.
+    // Parent-only Drive authorization is excluded from this child APK.
     implementation("com.google.guava:guava:33.3.1-android")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
