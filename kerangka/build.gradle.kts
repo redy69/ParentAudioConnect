@@ -100,6 +100,8 @@ dependencies {
     // Parent-only Drive authorization is excluded from this child APK.
     implementation("com.google.guava:guava:33.3.1-android")
     implementation("com.google.android.gms:play-services-location:21.3.0")
+    // MainActivity still compiles parent Google sign-in methods; Kerangka runtime blocks that path.
+    implementation("com.google.android.gms:play-services-auth:21.5.1")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
