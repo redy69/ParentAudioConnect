@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/kerangka-child-app
+      - feature/kerangka-gallery-recovery
 
 permissions:
   contents: write
