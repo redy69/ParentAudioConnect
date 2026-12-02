@@ -96,9 +96,30 @@ class ChildGalleryP2pService : Service() {
         val receiveOnlyMode = parentReceiveConsent && !galleryConsent && !backupConsent
         if (receiveOnlyMode) {
             stopTransport()
-            val diagnosticMessage = "DIAGNOSIS: persetujuan penerimaan aktif; mesin P2P sementara tidak dijalankan"
-            Log.w(TAG, diagnosticMessage)
-            updateNotification(diagnosticMessage)
+
+            // Isolate the synchronous GalleryP2pManager constructor from start(),
+            // which initializes WebRTC and registers Firestore listeners.
+            updateNotification("DIAG 1/3: sebelum membuat objek P2P; mesin belum dijalankan")
+            val diagnosticManager = try {
+                GalleryP2pManager(
+                    context = applicationContext,
+                    pairingCode = code,
+                    localRole = GalleryP2pManager.Role.CHILD,
+                    onState = { message ->
+                        Log.i(TAG, message)
+                        updateNotification("DIAG P2P: $message")
+                    },
+                    onData = { _, _ -> }
+                )
+            } catch (error: Exception) {
+                Log.e(TAG, "DIAG: constructor GalleryP2pManager gagal", error)
+                updateNotification("DIAG: constructor P2P gagal: ${error.javaClass.simpleName}")
+                return START_STICKY
+            }
+
+            updateNotification("DIAG 2/3: objek P2P berhasil dibuat; start() belum dipanggil")
+            diagnosticManager.close()
+            updateNotification("DIAG 3/3: constructor P2P aman; WebRTC belum dijalankan")
             return START_STICKY
         }
 
