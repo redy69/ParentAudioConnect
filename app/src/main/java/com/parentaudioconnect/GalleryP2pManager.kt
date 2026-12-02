@@ -118,21 +118,31 @@ class GalleryP2pManager(
      */
     private fun initializePeer(onReady: () -> Unit) {
         configExecutor.execute {
+            diagnosticStage("DIAG A/5: mengambil konfigurasi ICE")
             val servers = loadIceServers()
+            diagnosticStage("DIAG B/5: konfigurasi ICE siap")
             mainHandler.post {
                 if (closed) return@post
                 try {
                     if (initialized.compareAndSet(false, true)) {
+                        diagnosticStage("DIAG C/5: sebelum inisialisasi native WebRTC")
                         val options = PeerConnectionFactory.InitializationOptions
                             .builder(appContext).createInitializationOptions()
                         PeerConnectionFactory.initialize(options)
+                        diagnosticStage("DIAG C/5: inisialisasi native WebRTC selesai")
+                    } else {
+                        diagnosticStage("DIAG C/5: WebRTC sudah pernah diinisialisasi")
                     }
+                    diagnosticStage("DIAG D/5: sebelum membuat PeerConnectionFactory")
                     factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+                    diagnosticStage("DIAG D/5: PeerConnectionFactory berhasil dibuat")
+                    diagnosticStage("DIAG E/5: sebelum membuat PeerConnection")
                     peer = factory?.createPeerConnection(
                         PeerConnection.RTCConfiguration(servers),
                         peerObserver
                     )
                     if (peer == null) throw IllegalStateException("Mesin P2P tidak dapat dibuat")
+                    diagnosticStage("DIAG E/5: PeerConnection berhasil dibuat")
                     onReady()
                 } catch (error: Exception) {
                     Log.e(TAG, "Gagal membuat PeerConnection", error)
@@ -141,6 +151,11 @@ class GalleryP2pManager(
                 }
             }
         }
+    }
+
+    private fun diagnosticStage(message: String) {
+        Log.w(TAG, message)
+        onState(message)
     }
 
     private fun loadIceServers(): List<PeerConnection.IceServer> {
