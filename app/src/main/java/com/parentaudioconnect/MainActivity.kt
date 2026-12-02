@@ -8005,27 +8005,21 @@ private var receivedMp3File: File? = null
                     return@addOnSuccessListener
                 }
                 val pairingRef = db.collection("pairings").document(pairingId)
-                pairingRef.get().addOnSuccessListener { pairingSnapshot ->
-                    if (!pairingSnapshot.exists() || pairingSnapshot.getString("parentUid") != parentUid ||
-                        pairingSnapshot.getString("deviceUuid") != deviceUuid || pairingSnapshot.getString("recoveryHash") != recoveryHash) {
-                        statusText.text = "Data perangkat lama tidak ditemukan atau sudah dilepas."
-                        return@addOnSuccessListener
-                    }
-                    pairingRef.update("childUid", childUid).addOnSuccessListener {
+                // The recovery hash is supplied as proof in this update. Firestore Rules
+                // validate it against the recovery document before replacing the anonymous UID.
+                pairingRef.update(mapOf("childUid" to childUid, "recoveryProof" to recoveryHash))
+                    .addOnSuccessListener {
                         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
                             .putString("child_device_uuid", deviceUuid)
                             .putString("child_recovery_code", recoveryCode)
                             .apply()
                         completeChildPairing(pairingId, parentUid, recoveryCode)
                         Toast.makeText(this, "Identitas perangkat lama berhasil dipulihkan.", Toast.LENGTH_LONG).show()
-                    }.addOnFailureListener { error ->
-                        statusText.text = "Pemulihan ditolak oleh Firestore"
+                    }
+                    .addOnFailureListener { error ->
+                        statusText.text = "Pemulihan ditolak: perangkat tidak ditemukan, sudah dilepas, atau kode tidak cocok."
                         Toast.makeText(this, error.localizedMessage ?: "Periksa izin pemulihan Firestore.", Toast.LENGTH_LONG).show()
                     }
-                }.addOnFailureListener { error ->
-                    statusText.text = "Gagal membaca data perangkat lama"
-                    Toast.makeText(this, error.localizedMessage ?: "Periksa koneksi.", Toast.LENGTH_LONG).show()
-                }
             }
             .addOnFailureListener { error ->
                 statusText.text = "Gagal memeriksa kode pemulihan"
