@@ -5476,7 +5476,7 @@ private var receivedMp3File: File? = null
 
     private fun hashRecoveryCode(code: String): String {
         val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(code.toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+        return bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
     private fun showPermanentParentCode(code: String) {
