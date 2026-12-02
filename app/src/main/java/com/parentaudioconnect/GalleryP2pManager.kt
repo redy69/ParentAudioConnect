@@ -74,16 +74,22 @@ class GalleryP2pManager(
             mainHandler.post {
                 if (closed) return@post
                 try {
-                    onState("DIAG W2: sebelum PeerConnectionFactory.initialize")
+                    CrashDiagnostics.recordGalleryP2pStage(appContext, "2.1: sebelum membuat InitializationOptions")
+                    val options = PeerConnectionFactory.InitializationOptions
+                        .builder(appContext).createInitializationOptions()
+                    CrashDiagnostics.recordGalleryP2pStage(appContext, "2.2: sebelum memuat libjingle_peerconnection_so")
+                    System.loadLibrary("jingle_peerconnection_so")
+                    CrashDiagnostics.recordGalleryP2pStage(appContext, "2.3: native library berhasil dimuat; sebelum PeerConnectionFactory.initialize")
                     if (initialized.compareAndSet(false, true)) {
-                        val options = PeerConnectionFactory.InitializationOptions
-                            .builder(appContext).createInitializationOptions()
                         PeerConnectionFactory.initialize(options)
                     }
+                    CrashDiagnostics.recordGalleryP2pStage(appContext, "2.4: PeerConnectionFactory.initialize selesai; factory dan PeerConnection belum dibuat")
                     onState("DIAG W3: inisialisasi native WebRTC berhasil; factory dan PeerConnection belum dibuat")
-                } catch (error: Exception) {
+                } catch (error: Throwable) {
+                    CrashDiagnostics.recordGalleryP2pStage(appContext, "2.X: exception saat inisialisasi: ${error.javaClass.name}: ${error.message}")
                     Log.e(TAG, "DIAG: inisialisasi native WebRTC gagal", error)
                     onState("DIAG inisialisasi native gagal: ${error.javaClass.simpleName}")
+                    if (error !is Exception) throw error
                 }
             }
         }
