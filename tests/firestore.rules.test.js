@@ -749,3 +749,168 @@ test("legacy one-time pairing documents remain readable and claimable", async ()
     childUid: "legacy-child"
   }));
 });
+
+
+const FAMILY_OWNER = "family-owner";
+const FAMILY_MEMBER = "family-member";
+const FAMILY_EMAIL = "member@example.com";
+const FAMILY_PERMISSIONS = {
+  monitor: true,
+  audio: false,
+  camera: false,
+  location: false,
+  gallery: false,
+  appControl: false
+};
+
+async function seedFamilyMember(overrides = {}) {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`families/${FAMILY_OWNER}`).set({
+      ownerUid: FAMILY_OWNER,
+      ownerEmail: "owner@example.com"
+    });
+    await context.firestore().doc(`familyMembers/${FAMILY_MEMBER}`).set({
+      familyId: FAMILY_OWNER,
+      uid: FAMILY_MEMBER,
+      email: FAMILY_EMAIL,
+      displayName: "Family Member",
+      role: "member",
+      status: "active",
+      invitationId: "seeded-invite",
+      permissions: FAMILY_PERMISSIONS,
+      joinedAt: Timestamp.now(),
+      ...overrides
+    });
+    await context.firestore().doc(`pairings/${PAIR_CODE}`).set(basePairing({
+      parentUid: FAMILY_OWNER,
+      ...overrides.pairing
+    }));
+  });
+}
+
+test("only the invited email can discover an email family invitation", async () => {
+  const invitationId = "email-invite-1";
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`families/${FAMILY_OWNER}`).set({
+      ownerUid: FAMILY_OWNER,
+      ownerEmail: "owner@example.com"
+    });
+    await context.firestore().doc(`familyInvitations/${invitationId}`).set({
+      familyId: FAMILY_OWNER,
+      ownerUid: FAMILY_OWNER,
+      type: "email",
+      invitedEmail: FAMILY_EMAIL,
+      status: "pending",
+      createdAt: Timestamp.now(),
+      expiresAt: Timestamp.fromMillis(Date.now() + 12 * 60 * 60 * 1000)
+    });
+  });
+
+  const invitedDb = testEnv.authenticatedContext(FAMILY_MEMBER, { email: FAMILY_EMAIL }).firestore();
+  const invitedQuery = query(
+    collection(invitedDb, "familyInvitations"),
+    where("invitedEmail", "==", FAMILY_EMAIL),
+    where("status", "==", "pending")
+  );
+  await assertSucceeds(getDocs(invitedQuery));
+
+  const outsiderDb = testEnv.authenticatedContext("outsider", { email: "outsider@example.com" }).firestore();
+  const outsiderQuery = query(
+    collection(outsiderDb, "familyInvitations"),
+    where("invitedEmail", "==", "outsider@example.com"),
+    where("status", "==", "pending")
+  );
+  await assertFails(getDocs(outsiderQuery));
+});
+
+test("family invite redemption atomically creates membership and consumes the one-use invite", async () => {
+  const invitationId = "a".repeat(64);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`families/${FAMILY_OWNER}`).set({
+      ownerUid: FAMILY_OWNER,
+      ownerEmail: "owner@example.com"
+    });
+    await context.firestore().doc(`familyInvitations/${invitationId}`).set({
+      familyId: FAMILY_OWNER,
+      ownerUid: FAMILY_OWNER,
+      type: "code",
+      invitedEmail: "",
+      status: "pending",
+      createdAt: Timestamp.now(),
+      expiresAt: Timestamp.fromMillis(Date.now() + 12 * 60 * 60 * 1000)
+    });
+  });
+
+  const memberDb = testEnv.authenticatedContext(FAMILY_MEMBER, { email: FAMILY_EMAIL }).firestore();
+  const batch = writeBatch(memberDb);
+  batch.update(doc(memberDb, "familyInvitations", invitationId), {
+    status: "accepted",
+    usedBy: FAMILY_MEMBER,
+    usedAt: Timestamp.now()
+  });
+  batch.set(doc(memberDb, "familyMembers", FAMILY_MEMBER), {
+    familyId: FAMILY_OWNER,
+    uid: FAMILY_MEMBER,
+    email: FAMILY_EMAIL,
+    displayName: "Family Member",
+    role: "member",
+    status: "active",
+    invitationId,
+    permissions: FAMILY_PERMISSIONS,
+    joinedAt: Timestamp.now()
+  });
+  await assertSucceeds(batch.commit());
+
+  const secondAttempt = writeBatch(memberDb);
+  secondAttempt.update(doc(memberDb, "familyInvitations", invitationId), {
+    status: "accepted",
+    usedBy: "second-user",
+    usedAt: Timestamp.now()
+  });
+  await assertFails(secondAttempt.commit());
+});
+
+test("active family member can read the Owner's pairings but cannot remove or change Owner settings", async () => {
+  await seedFamilyMember();
+  const memberDb = testEnv.authenticatedContext(FAMILY_MEMBER, { email: FAMILY_EMAIL }).firestore();
+  const ownFamilyQuery = query(
+    collection(memberDb, "pairings"),
+    where("parentUid", "==", FAMILY_OWNER)
+  );
+  await assertSucceeds(getDoc(doc(memberDb, "pairings", PAIR_CODE)));
+  await assertSucceeds(getDocs(ownFamilyQuery));
+  await assertFails(updateDoc(doc(memberDb, "pairings", PAIR_CODE), {
+    usageScheduleEnabled: true
+  }));
+  await assertFails(deleteField());
+});
+
+test("family member app-control permission is required to update blocked apps", async () => {
+  await seedFamilyMember();
+  const memberDb = testEnv.authenticatedContext(FAMILY_MEMBER, { email: FAMILY_EMAIL }).firestore();
+  await assertFails(updateDoc(doc(memberDb, "pairings", PAIR_CODE), {
+    blockedApps: ["com.example.app"],
+    appBlockUpdatedAt: Timestamp.now()
+  }));
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`familyMembers/${FAMILY_MEMBER}`).update({
+      permissions: { ...FAMILY_PERMISSIONS, appControl: true }
+    });
+  });
+  await assertSucceeds(updateDoc(doc(memberDb, "pairings", PAIR_CODE), {
+    blockedApps: ["com.example.app"],
+    appBlockUpdatedAt: Timestamp.now()
+  }));
+});
+
+test("removing a family membership immediately removes family pairing access", async () => {
+  await seedFamilyMember();
+  const memberDb = testEnv.authenticatedContext(FAMILY_MEMBER, { email: FAMILY_EMAIL }).firestore();
+  await assertSucceeds(getDoc(doc(memberDb, "pairings", PAIR_CODE)));
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`familyMembers/${FAMILY_MEMBER}`).delete();
+  });
+  await assertFails(getDoc(doc(memberDb, "pairings", PAIR_CODE)));
+});
