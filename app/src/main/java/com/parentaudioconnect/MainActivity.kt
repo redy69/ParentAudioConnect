@@ -1183,6 +1183,7 @@ private var receivedMp3File: File? = null
         parentAppBlockPanel.setOnClickListener { showParentAppBlockDialog() }
 
         val parentGalleryButton = createActionButton("🖼️", "GALERI", Color.rgb(25, 91, 67)).apply {
+            tag = "family_gallery_action"
             setOnClickListener { showGaleriBackupMenu() }
         }
         parentGalleryButton.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
@@ -1191,6 +1192,7 @@ private var receivedMp3File: File? = null
         secondActionRow.addView(parentGalleryButton, LinearLayout.LayoutParams(actionParams))
 
         val mapsButton = createActionButton("🗺️", "MAPS", Color.rgb(25, 91, 67)).apply {
+            tag = "family_location_action"
             setOnClickListener { showMapsPage() }
         }
         mapsButton.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
@@ -2293,6 +2295,7 @@ private var receivedMp3File: File? = null
         cameraLiveButton.visibility = View.VISIBLE
         renderChildrenList()
         updateSelectedChildButton()
+        applyFamilyMemberPermissions()
     }
 
     /**
@@ -2687,30 +2690,119 @@ private var receivedMp3File: File? = null
 
         body.addView(accountSectionTitle("ANGGOTA KELUARGA"))
         val family = accountCard()
-        family.addView(accountActionRow(
-            "Undang Anggota Keluarga",
-            "Fitur undangan anggota keluarga akan hadir nanti",
-            "SEGERA"
-        ) { showFeaturePlaceholder(
-            "Undang Anggota Keluarga",
-            "Fitur undangan anggota keluarga belum tersedia. Bagian ini sudah disiapkan dan akan diaktifkan pada pembaruan berikutnya."
-        ) })
-        family.addView(View(this).apply {
-            setBackgroundColor(Color.rgb(232, 241, 235))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
-                topMargin = dp(9); bottomMargin = dp(9)
+        if (isFamilyOwner()) {
+            family.addView(accountActionRow(
+                "Undang dengan Kode",
+                "Buat kode undangan satu kali yang berlaku 24 jam",
+                "BUAT"
+            ) { createFamilyCodeInvitation() })
+            family.addView(accountActionRow(
+                "Undang dengan Email",
+                "Tentukan email Google yang akan otomatis bergabung",
+                "UNDANG"
+            ) { promptFamilyEmailInvitation() }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            })
+            val membersBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            family.addView(TextView(this).apply {
+                text = "ANGGOTA TERDAFTAR"
+                textSize = 10f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.rgb(55, 112, 75))
+                setPadding(dp(3), dp(12), dp(3), dp(6))
+            })
+            family.addView(membersBox)
+            val ownerUid = auth.currentUser?.uid
+            if (ownerUid != null) {
+                db.collection("familyMembers").whereEqualTo("familyId", ownerUid).get()
+                    .addOnSuccessListener { members ->
+                        membersBox.removeAllViews()
+                        if (members.isEmpty) {
+                            membersBox.addView(TextView(this).apply {
+                                text = "Belum ada anggota keluarga."
+                                textSize = 11f
+                                setTextColor(Color.rgb(110, 130, 116))
+                                setPadding(dp(3), dp(6), dp(3), dp(6))
+                            })
+                        } else {
+                            members.documents.forEach { member ->
+                                val memberUid = member.id
+                                val email = member.getString("email") ?: "Email tidak tersedia"
+                                val name = member.getString("displayName") ?: email
+                                val memberCard = accountCard()
+                                memberCard.addView(TextView(this).apply {
+                                    text = name
+                                    textSize = 13f
+                                    setTypeface(null, android.graphics.Typeface.BOLD)
+                                    setTextColor(Color.rgb(32, 78, 48))
+                                })
+                                memberCard.addView(TextView(this).apply {
+                                    text = email
+                                    textSize = 10.5f
+                                    setTextColor(Color.rgb(108, 128, 114))
+                                    setPadding(0, dp(3), 0, dp(8))
+                                })
+                                memberCard.addView(accountActionRow(
+                                    "Atur Hak Akses",
+                                    "Pilih fitur yang boleh digunakan anggota",
+                                    "ATUR"
+                                ) { showFamilyMemberPermissions(memberUid, email) })
+                                memberCard.addView(accountActionRow(
+                                    "Hapus Anggota",
+                                    "Cabut akses tanpa melepas perangkat anak",
+                                    "HAPUS",
+                                    destructive = true
+                                ) { removeFamilyMember(memberUid, email) }.apply {
+                                    layoutParams = LinearLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                                    ).apply { topMargin = dp(7) }
+                                })
+                                membersBox.addView(memberCard)
+                            }
+                        }
+                    }
+                    .addOnFailureListener { error ->
+                        membersBox.addView(TextView(this).apply {
+                            text = "Daftar anggota belum dapat dimuat: ${error.localizedMessage ?: "koneksi"}"
+                            textSize = 11f
+                            setTextColor(Color.rgb(150, 75, 75))
+                        })
+                    }
             }
-        })
-        family.addView(accountActionRow(
-            "Lepaskan Keluarga",
-            "Pengelolaan keluarga tersedia setelah fitur undangan dibuat",
-            "SEGERA",
-            destructive = true
-        ) { showFeaturePlaceholder(
-            "Lepaskan Keluarga",
-            "Fitur ini belum aktif karena sistem anggota keluarga masih disiapkan."
-        ) })
+        } else {
+            val ownerUid = familyOwnerUid
+            family.addView(TextView(this).apply {
+                text = "Anda bergabung sebagai Anggota. Perangkat anak tetap berada di bawah kepemilikan Pemilik."
+                textSize = 11.5f
+                setTextColor(Color.rgb(88, 117, 98))
+                setPadding(dp(3), dp(4), dp(3), dp(9))
+            })
+            if (ownerUid != null) {
+                db.collection("families").document(ownerUid).get().addOnSuccessListener { owner ->
+                    val ownerEmail = owner.getString("ownerEmail") ?: "Pemilik keluarga"
+                    family.addView(TextView(this).apply {
+                        text = "Pemilik: $ownerEmail"
+                        textSize = 11f
+                        setTextColor(Color.rgb(76, 105, 85))
+                    })
+                }
+            }
+            family.addView(accountActionRow(
+                "Keluar dari Keluarga",
+                "Cabut akses Anda; perangkat anak tetap tersimpan pada Pemilik",
+                "KELUAR",
+                destructive = true
+            ) { leaveFamily() })
+        }
         body.addView(family)
+        body.addView(accountActionRow(
+            "Keluar dari Akun",
+            "Sign out tanpa menghapus keanggotaan atau perangkat anak",
+            "KELUAR",
+            destructive = true
+        ) { confirmFamilySignOut() })
 
         body.addView(accountSectionTitle("PERANGKAT ANAK"))
         val devices = accountCard()
@@ -5416,7 +5508,29 @@ private var receivedMp3File: File? = null
         currentRole = role
         if (role == "parent") {
             if (auth.currentUser?.isAnonymous == false) {
-                restoreParentChildrenFromFirebase()
+                val uid = auth.currentUser?.uid ?: return
+                val prefsRole = prefs.getString("family_role", "owner") ?: "owner"
+                if (prefsRole == "member") {
+                    val savedOwnerUid = prefs.getString("family_owner_uid", null)
+                    db.collection("familyMembers").document(uid).get()
+                        .addOnSuccessListener { membership ->
+                            if (membership.exists() && membership.getString("status") == "active" &&
+                                membership.getString("familyId") == savedOwnerUid
+                            ) {
+                                activateFamilyMember(membership)
+                            } else {
+                                Toast.makeText(this, "Akses keluarga sudah dicabut oleh Pemilik.", Toast.LENGTH_LONG).show()
+                                performFamilySignOut()
+                            }
+                        }
+                        .addOnFailureListener {
+                            statusText.text = "Gagal memeriksa akses anggota keluarga."
+                        }
+                } else {
+                    familyRole = "owner"
+                    familyOwnerUid = uid
+                    ensureOwnerFamily(uid) { restoreParentChildrenFromFirebase() }
+                }
                 return
             }
             loadSavedChildren()
