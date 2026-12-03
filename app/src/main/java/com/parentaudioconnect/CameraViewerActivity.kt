@@ -572,7 +572,15 @@ class CameraViewerActivity : Activity() {
                 sendCameraCommand("start", "front", closeAfter = false, requestIdOverride = sessionId)
                 }
             } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                val timedOutRoom = room
                 room = null
+                roomEventsJob?.cancel()
+                roomEventsJob = null
+                if (timedOutRoom != null) {
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                        try { timedOutRoom.disconnect() } finally { timedOutRoom.release() }
+                    }
+                }
                 showConnectionFailure("Waktu penyambungan habis. Periksa jaringan lalu tekan Coba Lagi.")
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
