@@ -163,7 +163,7 @@ class RemoteCameraService : LifecycleService() {
             ACTION_START_CAMERA -> {
                 preferredServerId = intent.getStringExtra(EXTRA_SERVER_ID)?.takeIf { it.isNotBlank() }
                 if (isArmed()) {
-                    val requestId = intent.getStringExtra(EXTRA_REQUEST_ID)
+                    val requestId = intent.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() } ?: intent.getStringExtra(EXTRA_REQUEST_ID)
                     val facing = intent.getStringExtra("facing") ?: "front"
                     if (room != null && preferredServerId != null && activeServerId != preferredServerId) {
                         pendingCameraRequestId = requestId
