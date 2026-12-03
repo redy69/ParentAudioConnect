@@ -459,7 +459,6 @@ private var receivedMp3File: File? = null
     private const val PARENT_MEDIA_PICKER = 1011
     private const val BACKUP_MEDIA_PERMISSION = 1012
     private const val CAMERA_AUDIO_PERMISSION = 1013
-    private const val CAMERA_AUDIO_PROJECTION = 1017
     private const val CHILD_TALK_MIC_PERMISSION = 1014
     private const val GOOGLE_PARENT_SIGN_IN = 1015
     private const val GOOGLE_PARENT_LOGIN = 1016
@@ -6184,38 +6183,21 @@ private var receivedMp3File: File? = null
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         SantetHpDialogBuilder()
             .setTitle("Suara saat Kamera Live")
-            .setMessage("Apakah Anda mengizinkan mikrofon HP ini mengirim suara lingkungan ke HP orang tua saat Kamera Live berlangsung? Suara hanya aktif selama kamera berjalan. Notifikasi SantetHP akan menampilkan statusnya, dan suara dapat dimatikan kapan saja dari notifikasi.")
+            .setMessage("Kamera Live dapat berjalan tanpa suara. Jika diizinkan, mikrofon HP ini akan mengirim suara lingkungan ke HP orang tua, termasuk suara YouTube yang keluar melalui speaker. SantetHP tidak meminta izin berbagi layar atau MediaProjection untuk fitur ini.")
             .setNegativeButton("Kamera saja") { _, _ ->
                 prefs.edit().putBoolean("remote_camera_audio_consent", false).apply()
                 armRemoteCameraStandby()
             }
-            .setPositiveButton("Izinkan suara") { _, _ ->
+            .setPositiveButton("Izinkan mikrofon") { _, _ ->
                 if (micPermissionGranted) {
-                    requestCameraPlaybackCaptureConsent()
+                    prefs.edit().putBoolean("remote_camera_audio_consent", true).apply()
+                    armRemoteCameraStandby()
                 } else {
                     requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), CAMERA_AUDIO_PERMISSION)
                 }
             }
             .setNeutralButton("Batal", null)
             .show()
-    }
-
-    private fun requestCameraPlaybackCaptureConsent() {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
-            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
-                .putBoolean("remote_camera_audio_consent", true).apply()
-            armRemoteCameraStandby()
-            return
-        }
-        try {
-            val manager = getSystemService(android.media.projection.MediaProjectionManager::class.java)
-                ?: throw IllegalStateException("Layanan perekaman audio Android tidak tersedia")
-            startActivityForResult(manager.createScreenCaptureIntent(), CAMERA_AUDIO_PROJECTION)
-        } catch (error: Exception) {
-            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
-                .putBoolean("remote_camera_audio_consent", false).apply()
-            statusText.text = "Izin audio internal tidak dapat dibuka: ${error.localizedMessage ?: "Android"}"
-        }
     }
 
     private fun armRemoteCameraStandby(projectionResultCode: Int? = null, projectionData: Intent? = null) {
@@ -9827,20 +9809,6 @@ override fun onActivityResult(
 
     if (googleDriveAuthorization?.onActivityResult(requestCode, resultCode, data) == true) return
 
-    if (requestCode == CAMERA_AUDIO_PROJECTION) {
-        if (resultCode == RESULT_OK && data != null) {
-            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
-                .putBoolean("remote_camera_audio_consent", true).apply()
-            armRemoteCameraStandby(resultCode, data)
-        } else {
-            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
-                .putBoolean("remote_camera_audio_consent", false).apply()
-            Toast.makeText(this, "Izin audio internal tidak diberikan. Kamera tetap dapat digunakan tanpa suara.", Toast.LENGTH_LONG).show()
-            armRemoteCameraStandby()
-        }
-        return
-    }
-
     if (requestCode == GOOGLE_PARENT_LOGIN) {
         if (resultCode == RESULT_OK) finishParentGoogleSignIn(data)
         else {
@@ -10015,14 +9983,12 @@ private fun playReceivedMp3() {
         if (requestCode == CAMERA_AUDIO_PERMISSION) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
-            if (granted) {
-                requestCameraPlaybackCaptureConsent()
-            } else {
-                getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
-                    .putBoolean("remote_camera_audio_consent", false).apply()
-                Toast.makeText(this, "Izin mikrofon tidak diberikan. Kamera tetap dapat digunakan tanpa suara.", Toast.LENGTH_LONG).show()
-                armRemoteCameraStandby()
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                .putBoolean("remote_camera_audio_consent", granted).apply()
+            if (!granted) {
+                Toast.makeText(this, "Izin mikrofon tidak diberikan. Kamera tetap aktif tanpa suara.", Toast.LENGTH_LONG).show()
             }
+            armRemoteCameraStandby()
         }
 
         if (requestCode == MIC_PERMISSION) {
