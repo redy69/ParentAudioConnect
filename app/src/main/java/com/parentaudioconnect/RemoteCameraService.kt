@@ -931,7 +931,7 @@ class RemoteCameraService : LifecycleService() {
                 .apply()
         }
         activeCameraSessionId = null
-        if (pendingCameraRequestId == null || pendingCameraRequestId == endingSessionId) {
+        if (requestedSessionId == null || pendingCameraRequestId == endingSessionId) {
             pendingCameraRequestId = null
         }
         parentPresenceWatchdogJob?.cancel()
