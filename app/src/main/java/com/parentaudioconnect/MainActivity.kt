@@ -7905,7 +7905,6 @@ private var receivedMp3File: File? = null
                     pairingFeedback.text = "GAGAL: Kode Parent harus tepat 8 angka."
                 } else {
                     pairingFeedback.text = "Memeriksa kode Parent dan identitas perangkat..."
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
                     joinPairing(parentCode, pairingFeedback) {
                         if (!isFinishing && !isDestroyed) dialog.dismiss()
                     }
