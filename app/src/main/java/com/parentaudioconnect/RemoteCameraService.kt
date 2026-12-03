@@ -192,7 +192,7 @@ class RemoteCameraService : LifecycleService() {
                     updateNotification("Siaga kamera tidak aktif. Buka aplikasi anak dan aktifkan siaga kamera.")
                 }
             }
-            ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan")
+            ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan", intent.getStringExtra(EXTRA_REQUEST_ID))
             ACTION_START_CAMERA_AUDIO -> {
                 cameraAudioMicEnabled = true
                 cameraAudioInternalEnabled = false
@@ -917,8 +917,11 @@ class RemoteCameraService : LifecycleService() {
         }
     }
 
-    private fun stopCamera(message: String) {
-        val endingSessionId = activeCameraSessionId
+    private fun stopCamera(message: String, requestedSessionId: String? = null) {
+        if (requestedSessionId != null && activeCameraSessionId != null &&
+            requestedSessionId != activeCameraSessionId
+        ) return
+        val endingSessionId = activeCameraSessionId ?: requestedSessionId
         if (endingSessionId != null) {
             endedCameraSessionId = endingSessionId
             getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
@@ -927,7 +930,9 @@ class RemoteCameraService : LifecycleService() {
                 .apply()
         }
         activeCameraSessionId = null
-        pendingCameraRequestId = null
+        if (pendingCameraRequestId == null || pendingCameraRequestId == endingSessionId) {
+            pendingCameraRequestId = null
+        }
         parentPresenceWatchdogJob?.cancel()
         parentPresenceWatchdogJob = null
         childPresenceHeartbeatJob?.cancel()
