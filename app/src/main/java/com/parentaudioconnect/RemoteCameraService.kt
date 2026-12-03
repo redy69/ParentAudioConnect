@@ -89,6 +89,7 @@ class RemoteCameraService : LifecycleService() {
         const val ACTION_REVOKE_AUDIO = "com.santethp.camera.REVOKE_AUDIO"
         const val ACTION_DISARM = "com.santethp.camera.DISARM"
         const val EXTRA_REQUEST_ID = "request_id"
+        const val EXTRA_SESSION_ID = "camera_session_id"
         const val EXTRA_SERVER_ID = "livekit_server_id"
         const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
@@ -192,7 +193,7 @@ class RemoteCameraService : LifecycleService() {
                     updateNotification("Siaga kamera tidak aktif. Buka aplikasi anak dan aktifkan siaga kamera.")
                 }
             }
-            ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan", intent.getStringExtra(EXTRA_REQUEST_ID))
+            ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan", intent.getStringExtra(EXTRA_SESSION_ID))
             ACTION_START_CAMERA_AUDIO -> {
                 cameraAudioMicEnabled = true
                 cameraAudioInternalEnabled = false
