@@ -381,7 +381,10 @@ class CameraViewerActivity : Activity() {
             connectionOverlay.getChildAt(3).visibility = View.GONE
         }
         backupPauseHandler.removeCallbacks(connectionTimeout)
-        backupPauseHandler.postDelayed(connectionTimeout, 27_000L)
+        backupPauseHandler.postDelayed(
+            connectionTimeout,
+            if (cameraSessionId != null) CameraLiveSessionProtocol.TIMEOUT_MS else 22_000L
+        )
     }
 
     private fun showCameraConnectedSuccess() {
@@ -482,7 +485,7 @@ class CameraViewerActivity : Activity() {
                     microphoneAudioButton.visibility = if (cameraAudioPermissionGranted) View.VISIBLE else View.GONE
                     internalAudioButton.visibility = if (cameraAudioPermissionGranted) View.VISIBLE else View.GONE
                 }
-                val liveKitConnection = withTimeout(18_000L) {
+                val liveKitConnection = withTimeout(12_000L) {
                     LiveKitFailover.connectWithServer(
                     response = response,
                     createRoom = {
@@ -578,7 +581,7 @@ class CameraViewerActivity : Activity() {
                 remoteAudioTracks.clear()
                 roomEventsJob?.cancel()
                 roomEventsJob = null
-                showConnectionFailure("Server LiveKit tidak merespons dalam 18 detik. Periksa jaringan lalu coba lagi.")
+                showConnectionFailure("Server LiveKit tidak merespons dalam 12 detik. Periksa jaringan lalu coba lagi.")
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -894,7 +897,7 @@ class CameraViewerActivity : Activity() {
     private fun postJson(
         endpoint: String,
         body: JSONObject,
-        timeoutMs: Int = 7000
+        timeoutMs: Int = 5000
     ): JSONObject {
         val connection = URL(endpoint).openConnection() as HttpURLConnection
         try {
