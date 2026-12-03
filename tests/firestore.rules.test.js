@@ -911,3 +911,43 @@ test("removing a family membership immediately removes family pairing access", a
   });
   await assertFails(getDoc(doc(memberDb, "pairings", PAIR_CODE)));
 });
+
+
+test("new family member cannot self-grant camera or audio permissions during invite redemption", async () => {
+  const invitationId = "c".repeat(64);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`families/${FAMILY_OWNER}`).set({
+      ownerUid: FAMILY_OWNER,
+      ownerEmail: "owner@example.com"
+    });
+    await context.firestore().doc(`familyInvitations/${invitationId}`).set({
+      familyId: FAMILY_OWNER,
+      ownerUid: FAMILY_OWNER,
+      type: "code",
+      invitedEmail: "",
+      status: "pending",
+      createdAt: Timestamp.now(),
+      expiresAt: Timestamp.fromMillis(Date.now() + 12 * 60 * 60 * 1000)
+    });
+  });
+
+  const memberDb = testEnv.authenticatedContext(FAMILY_MEMBER, { email: FAMILY_EMAIL }).firestore();
+  const batch = writeBatch(memberDb);
+  batch.update(doc(memberDb, "familyInvitations", invitationId), {
+    status: "accepted",
+    usedBy: FAMILY_MEMBER,
+    usedAt: Timestamp.now()
+  });
+  batch.set(doc(memberDb, "familyMembers", FAMILY_MEMBER), {
+    familyId: FAMILY_OWNER,
+    uid: FAMILY_MEMBER,
+    email: FAMILY_EMAIL,
+    displayName: "Family Member",
+    role: "member",
+    status: "active",
+    invitationId,
+    permissions: { ...FAMILY_PERMISSIONS, camera: true, audio: true },
+    joinedAt: Timestamp.now()
+  });
+  await assertFails(batch.commit());
+});
