@@ -363,6 +363,15 @@ service cloud.firestore {
           'invitationId', 'permissions', 'joinedAt'
         ])
         && request.resource.data.permissions is map
+        && request.resource.data.permissions.keys().hasOnly([
+          'monitor', 'audio', 'camera', 'location', 'gallery', 'appControl'
+        ])
+        && request.resource.data.permissions.monitor == true
+        && request.resource.data.permissions.audio == false
+        && request.resource.data.permissions.camera == false
+        && request.resource.data.permissions.location == false
+        && request.resource.data.permissions.gallery == false
+        && request.resource.data.permissions.appControl == false
         && existsAfter(/databases/$(database)/documents/familyInvitations/$(request.resource.data.invitationId))
         && getAfter(/databases/$(database)/documents/familyInvitations/$(request.resource.data.invitationId)).data.familyId == request.resource.data.familyId
         && getAfter(/databases/$(database)/documents/familyInvitations/$(request.resource.data.invitationId)).data.status == 'accepted'
@@ -424,6 +433,7 @@ service cloud.firestore {
       );
 
       allow update: if signedIn()
+        && resource.data.ownerUid != request.auth.uid
         && resource.data.status == 'pending'
         && resource.data.expiresAt > request.time
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'usedBy', 'usedAt'])
