@@ -111,6 +111,32 @@ function pairingUrl(code) {
     "/databases/(default)/documents/pairings/" + encodeURIComponent(code);
 }
 
+function familyMemberUrl(uid) {
+  return "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID +
+    "/databases/(default)/documents/familyMembers/" + encodeURIComponent(uid);
+}
+
+async function readFamilyMembership(uid, idToken) {
+  const response = await fetch(familyMemberUrl(uid), {
+    headers: { Authorization: "Bearer " + idToken }
+  });
+  if (!response.ok) return null;
+  const fields = (await response.json()).fields || {};
+  if (fields.status?.stringValue !== "active") return null;
+  const permissionFields = fields.permissions?.mapValue?.fields || {};
+  return {
+    familyId: fields.familyId?.stringValue || "",
+    permissions: {
+      monitor: permissionFields.monitor?.booleanValue === true,
+      audio: permissionFields.audio?.booleanValue === true,
+      camera: permissionFields.camera?.booleanValue === true,
+      location: permissionFields.location?.booleanValue === true,
+      gallery: permissionFields.gallery?.booleanValue === true,
+      appControl: permissionFields.appControl?.booleanValue === true
+    }
+  };
+}
+
 function pemToArrayBuffer(pem) {
   const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
   const binary = atob(body);
@@ -206,9 +232,16 @@ export default {
       const fields = document.fields || {};
       const parentUid = fields.parentUid?.stringValue;
       const childUid = fields.childUid?.stringValue;
+      const familyMembership = callerUid && callerUid !== parentUid
+        ? await readFamilyMembership(callerUid, body.idToken)
+        : null;
+      const isParent = callerUid === parentUid ||
+        (familyMembership?.familyId === parentUid);
+      const hasPermission = (permission) =>
+        callerUid === parentUid || familyMembership?.permissions?.[permission] === true;
 
       if (!parentUid || !childUid || parentUid === childUid ||
-          (callerUid !== parentUid && callerUid !== childUid)) {
+          (!isParent && callerUid !== childUid)) {
         return jsonResponse({ error: "Not a member of this pairing" }, 403);
       }
 
@@ -227,6 +260,10 @@ export default {
         const fcmToken = body.fcmToken;
         if (typeof fcmToken !== "string" || fcmToken.length < 20 || fcmToken.length > 4096) {
           return jsonResponse({ error: "Invalid device token" }, 400);
+        }
+        if (isParent && callerUid !== parentUid) {
+          // A family member must never replace the Owner's notification token.
+          return jsonResponse({ registered: true, role: "member" });
         }
         const field = callerUid === parentUid ? "parentFcmToken" : "childFcmToken";
         const patchUrl = pairingUrl(code) + "?updateMask.fieldPaths=" + field;
@@ -308,7 +345,8 @@ export default {
       }
 
       if (url.pathname === "/request-audio") {
-        if (callerUid !== parentUid) return jsonResponse({ error: "Only the parent can control remote audio" }, 403);
+        if (!isParent) return jsonResponse({ error: "Only a family parent can control remote audio" }, 403);
+        if (!hasPermission("audio")) return jsonResponse({ error: "Audio access is not enabled by the Owner" }, 403);
         const childFcmToken = fields.childFcmToken?.stringValue;
         if (!childFcmToken) return jsonResponse({ error: "Child device has not registered for notifications" }, 409);
         const action = body.action || "start";
@@ -343,7 +381,8 @@ export default {
       }
 
       if (url.pathname === "/request-camera") {
-        if (callerUid !== parentUid) return jsonResponse({ error: "Only the parent can request the camera" }, 403);
+        if (!isParent) return jsonResponse({ error: "Only a family parent can request the camera" }, 403);
+        if (!hasPermission("camera")) return jsonResponse({ error: "Camera access is not enabled by the Owner" }, 403);
         const childFcmToken = fields.childFcmToken?.stringValue;
         if (!childFcmToken) return jsonResponse({ error: "Child device has not registered for notifications" }, 409);
         if (typeof body.requestId !== "string" || !/^[A-Za-z0-9_-]{8,80}$/.test(body.requestId)) {
@@ -366,7 +405,6 @@ export default {
       const digest = await crypto.subtle.digest("SHA-256", encoder.encode(code));
       const roomBase = "pair_" + Array.from(new Uint8Array(digest))
         .map(byte => byte.toString(16).padStart(2, "0")).join("");
-      const isParent = callerUid === parentUid;
       const requestedServerId = String(body.preferredServerId || "");
       const storedServerId = (url.pathname === "/camera-token" || url.pathname === "/camera-audio-token")
         ? fields.cameraLiveKitServerId?.stringValue
@@ -401,6 +439,7 @@ export default {
       }
 
       if (url.pathname === "/camera-token") {
+        if (isParent && !hasPermission("camera")) return jsonResponse({ error: "Camera access is not enabled by the Owner" }, 403);
         const cameraRoom = roomBase + "_camera";
         const servers = await createLiveKitCandidates(
           liveKitProjects, callerUid, cameraRoom, !isParent
@@ -413,6 +452,9 @@ export default {
       }
 
       if (url.pathname === "/camera-audio-token") {
+        if (isParent && (!hasPermission("camera") || !hasPermission("audio"))) {
+          return jsonResponse({ error: "Camera audio access is not enabled by the Owner" }, 403);
+        }
         // Separate audio transport follows the exact server selected for Camera Live.
         const cameraAudioRoom = roomBase + "_camera_audio";
         const servers = await createLiveKitCandidates(
@@ -425,6 +467,8 @@ export default {
         });
       }
 
+      // A family member may receive audio tokens only when the Owner granted audio access.
+      if (isParent && !hasPermission("audio")) return jsonResponse({ error: "Audio access is not enabled by the Owner" }, 403);
       // A paired child receives publish permission only for the explicit
       // conversation transport. The service keeps its microphone disabled until
       // an authenticated parent sends TALK_START.
