@@ -7907,7 +7907,7 @@ private var receivedMp3File: File? = null
                 pairingFeedback.visibility = View.VISIBLE
                 val parentCode = parentCodeInput.text.toString().trim()
                 val recoveryCode = recoveryInput.text.toString().trim()
-                if (!parentCode.matches(Regex("^[1-9][0-9]{7}$"))) {
+                if (!parentCode.matches(Regex("^[0-9]{8}$"))) {
                     pairingFeedback.text = "GAGAL: Kode Parent harus tepat 8 angka."
                 } else if (recoveryCode.isNotEmpty() && !recoveryCode.matches(Regex("^[0-9]{20}$"))) {
                     pairingFeedback.text = "GAGAL: Kode pemulihan harus tepat 20 angka."
