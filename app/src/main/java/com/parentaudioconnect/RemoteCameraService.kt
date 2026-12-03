@@ -960,7 +960,8 @@ class RemoteCameraService : LifecycleService() {
     }
 
     private fun disarm() {
-        activeCameraSessionId?.let { sessionId ->
+        val endingSessionId = activeCameraSessionId
+        endingSessionId?.let { sessionId ->
             endedCameraSessionId = sessionId
             getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
                 .putString("remote_camera_last_ended_session", sessionId)
@@ -989,6 +990,9 @@ class RemoteCameraService : LifecycleService() {
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
             .putBoolean("remote_camera_armed", false).apply()
         scope.launch {
+            if (endingSessionId != null) {
+                runCatching { publishCameraPresence("ended", endingSessionId) }
+            }
             // Fully stop the dedicated camera-audio publisher before shutting down
             // the standby service. Do not leave a microphone capture session alive.
             stopCameraAudio()
@@ -1159,8 +1163,9 @@ class RemoteCameraService : LifecycleService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // A foreground camera service can outlive its Activity when the child task
-        // is swiped away. End the active Camera Live session instead of leaving video on.
-        stopCamera("Sesi Camera Live berakhir • aplikasi anak ditutup")
+        // is swiped away. Disarm it so a later parent retry cannot silently restart
+        // the camera until the child app is opened and standby is enabled again.
+        disarm()
         super.onTaskRemoved(rootIntent)
     }
 
