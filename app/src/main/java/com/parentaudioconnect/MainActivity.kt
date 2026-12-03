@@ -1129,6 +1129,7 @@ private var receivedMp3File: File? = null
             ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.END or Gravity.TOP
         ))
         notificationsBellButton.setOnClickListener { showChildNotificationsDialog() }
+        notificationBellContainer.tag = "family_notification_action"
         childHeaderRow.addView(notificationBellContainer)
         val parentAccountButton = ImageView(this).apply {
             setImageResource(R.drawable.account_settings)
@@ -3774,30 +3775,26 @@ private var receivedMp3File: File? = null
 
     private fun applyFamilyMemberPermissions() {
         if (!isFamilyMember()) return
-        if (!familyPermissions["audio"].orFalse()) {
-            startButton.visibility = View.GONE
-            stopButton.visibility = View.GONE
-            sendMp3Button.visibility = View.GONE
-        }
-        if (!familyPermissions["camera"].orFalse()) {
-            cameraLiveButton.visibility = View.GONE
-            cameraStandbyButton.visibility = View.GONE
-        }
-        if (!familyPermissions["appControl"].orFalse()) parentAppBlockPanel.visibility = View.GONE
-        if (!familyPermissions["monitor"].orFalse()) {
-            childDeviceStatusText.visibility = View.GONE
-            childAppActivityStatusText.visibility = View.GONE
-            childAudioActivityText.visibility = View.GONE
-            selectedChildButton.visibility = View.GONE
-            childrenContainer.visibility = View.GONE
-            addChildButton.visibility = View.GONE
-        }
-        if (!familyPermissions["gallery"].orFalse()) {
-            rootLayout.findViewWithTag<View>("family_gallery_action")?.visibility = View.GONE
-        }
-        if (!familyPermissions["location"].orFalse()) {
-            rootLayout.findViewWithTag<View>("family_location_action")?.visibility = View.GONE
-        }
+        val audioAllowed = familyPermissions["audio"].orFalse()
+        val cameraAllowed = familyPermissions["camera"].orFalse()
+        val monitorAllowed = familyPermissions["monitor"].orFalse()
+        startButton.visibility = if (audioAllowed && !isConversationActive) View.VISIBLE else View.GONE
+        stopButton.visibility = if (audioAllowed && isConversationActive) View.VISIBLE else View.GONE
+        sendMp3Button.visibility = if (audioAllowed) View.VISIBLE else View.GONE
+        cameraLiveButton.visibility = if (cameraAllowed) View.VISIBLE else View.GONE
+        cameraStandbyButton.visibility = View.GONE
+        parentAppBlockPanel.visibility = if (familyPermissions["appControl"].orFalse()) View.VISIBLE else View.GONE
+        childDeviceStatusText.visibility = if (monitorAllowed) View.VISIBLE else View.GONE
+        childAppActivityStatusText.visibility = if (monitorAllowed) View.VISIBLE else View.GONE
+        childAudioActivityText.visibility = if (monitorAllowed) View.VISIBLE else View.GONE
+        selectedChildButton.visibility = if (monitorAllowed) View.VISIBLE else View.GONE
+        childrenContainer.visibility = if (monitorAllowed && isChildrenPanelExpanded) View.VISIBLE else View.GONE
+        rootLayout.findViewWithTag<View>("family_gallery_action")?.visibility =
+            if (familyPermissions["gallery"].orFalse()) View.VISIBLE else View.GONE
+        rootLayout.findViewWithTag<View>("family_location_action")?.visibility =
+            if (familyPermissions["location"].orFalse()) View.VISIBLE else View.GONE
+        rootLayout.findViewWithTag<View>("family_notification_action")?.visibility =
+            if (monitorAllowed) View.VISIBLE else View.GONE
         liveKitTestButton.visibility = View.GONE
     }
 
