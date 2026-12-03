@@ -179,7 +179,7 @@ class RemoteCameraService : LifecycleService() {
             ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan")
             ACTION_START_CAMERA_AUDIO -> {
                 cameraAudioMicEnabled = true
-                cameraAudioInternalEnabled = true
+                cameraAudioInternalEnabled = false
                 startCameraAudioOnDemand()
             }
             ACTION_STOP_CAMERA_AUDIO -> {
@@ -241,9 +241,9 @@ class RemoteCameraService : LifecycleService() {
                         updateNotification("Izin audio internal berakhir • aktifkan ulang dari HP anak")
                     }
                 }.also { mediaProjection?.registerCallback(it, android.os.Handler(mainLooper)) }
-            } else {
-                prefs.edit().putBoolean("remote_camera_audio_consent", false).apply()
             }
+            // Keep the child's microphone consent independent from MediaProjection.
+            // A camera-only standby or a denied microphone permission must not block video.
             prefs.edit().putBoolean("remote_camera_armed", true).apply()
         } catch (error: Exception) {
             getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
@@ -282,9 +282,10 @@ class RemoteCameraService : LifecycleService() {
                 .getBoolean("remote_camera_audio_consent", false)
             val micGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
-            val serviceTypes = if (audioConsent && micGranted && withProjection) {
-                cameraType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            // Camera Live uses the child's microphone only. Never activate the
+            // MediaProjection foreground-service type for this feature.
+            val serviceTypes = if (audioConsent && micGranted) {
+                cameraType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else cameraType
             startForeground(NOTIFICATION_ID, notification, serviceTypes)
         } else {
