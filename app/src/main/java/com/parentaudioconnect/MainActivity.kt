@@ -4608,6 +4608,7 @@ private var receivedMp3File: File? = null
                     // Remember the stable parent identity before a future unlink removes this pairing.
                     snapshot.getString("parentUid")?.takeIf { it.isNotBlank() }?.let { parentUid ->
                         prefs.edit().putString("child_last_parent_uid", parentUid).apply()
+                        migrateChildDeviceIdentity(code, snapshot, parentUid)
                     }
                     // Only restore the connected screen after the server confirms the pairing.
                     showChildConnectedScreen()
@@ -4627,6 +4628,45 @@ private var receivedMp3File: File? = null
             }
     }
 
+    // Migrate already-paired devices to the hashed Android-ID mapping before
+    // users ever need to clear app data. Existing pairing UUIDs are preserved.
+    private fun migrateChildDeviceIdentity(code: String, pairing: DocumentSnapshot, parentUid: String) {
+        val parentCode = pairing.getString("parentCode") ?: return
+        val deviceUuid = pairing.getString("deviceUuid")
+            ?: getSharedPreferences("parent_audio", MODE_PRIVATE).getString("child_device_uuid", null)
+            ?: return
+        val fingerprint = try { hashDeviceFingerprint(parentUid) } catch (_: Exception) { return }
+        val identityRef = db.collection("deviceIdentities").document(fingerprint)
+        val pairingRef = db.collection("pairings").document(code)
+        identityRef.get().addOnSuccessListener { identity ->
+            if (identity.exists()) {
+                if (identity.getString("parentUid") == parentUid &&
+                    identity.getString("parentCode") == parentCode &&
+                    identity.getString("pairingId") == code &&
+                    identity.getString("deviceUuid") == deviceUuid &&
+                    pairing.getString("deviceFingerprint") != fingerprint
+                ) {
+                    pairingRef.update("deviceFingerprint", fingerprint)
+                        .addOnFailureListener { error -> android.util.Log.w("SantetHP-Pairing", "Could not attach existing device fingerprint", error) }
+                }
+                return@addOnSuccessListener
+            }
+            identityRef.set(mapOf(
+                "parentUid" to parentUid,
+                "parentCode" to parentCode,
+                "pairingId" to code,
+                "deviceUuid" to deviceUuid,
+                "createdAt" to Timestamp.now()
+            )).addOnSuccessListener {
+                pairingRef.update("deviceFingerprint", fingerprint)
+                    .addOnFailureListener { error -> android.util.Log.w("SantetHP-Pairing", "Could not migrate device fingerprint", error) }
+            }.addOnFailureListener { error ->
+                android.util.Log.w("SantetHP-Pairing", "Could not create device identity mapping", error)
+            }
+        }.addOnFailureListener { error ->
+            android.util.Log.w("SantetHP-Pairing", "Could not check device identity mapping", error)
+        }
+    }
     private fun prepareChildConsentsForPairing(parentUid: String?) {
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
         val previousParentUid = prefs.getString("child_last_parent_uid", null)
