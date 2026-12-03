@@ -63,6 +63,12 @@ class CameraViewerActivity : Activity() {
     private var roomEventsJob: kotlinx.coroutines.Job? = null
     private var reconnectJob: kotlinx.coroutines.Job? = null
     private var connecting = false
+    private var connectionAttemptJob: kotlinx.coroutines.Job? = null
+    private var cameraSessionHeartbeatJob: kotlinx.coroutines.Job? = null
+    private var cameraSessionId: String? = null
+    private var lastChildHeartbeatAt = 0L
+    private var sessionExpired = false
+    private var connectionRadar: CameraRadarView? = null
     private lateinit var renderer: SurfaceViewRenderer
     // A failed LiveKit candidate may already have initialized this view.
     // Release it before sharing the renderer with the next candidate's EGL context.
@@ -75,7 +81,7 @@ class CameraViewerActivity : Activity() {
     private var videoReceived = false
     private val connectionTimeout = Runnable {
         if (!videoReceived && !isFinishing && !isDestroyed) {
-            showConnectionFailure("Kamera anak belum mengirim video. Periksa koneksi internet dan pastikan aplikasi anak aktif.")
+            expireCameraSession(cameraSessionId, "Kamera anak tidak mengirim video dalam batas waktu. Sesi dihentikan.")
         }
     }
     private var code: String = ""
@@ -331,7 +337,8 @@ class CameraViewerActivity : Activity() {
             background = cameraControlBackground(Color.rgb(100, 100, 100))
             setOnClickListener { cancelCameraConnection() }
         }
-        connectionOverlay.addView(CameraRadarView(this), LinearLayout.LayoutParams(dp(220), dp(220)))
+        connectionRadar = CameraRadarView(this)
+        connectionOverlay.addView(connectionRadar, LinearLayout.LayoutParams(dp(220), dp(220)))
         connectionOverlay.addView(connectionMessage, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
@@ -361,13 +368,15 @@ class CameraViewerActivity : Activity() {
             connectionOverlay.getChildAt(3).visibility = View.GONE
         }
         backupPauseHandler.removeCallbacks(connectionTimeout)
-        backupPauseHandler.postDelayed(connectionTimeout, 40_000L)
+        connectionRadar?.setAnimating(true)
+        backupPauseHandler.postDelayed(connectionTimeout, 22_000L)
     }
 
     private fun showCameraConnectedSuccess() {
         if (isFinishing || isDestroyed) return
         videoReceived = true
         backupPauseHandler.removeCallbacks(connectionTimeout)
+        connectionRadar?.setAnimating(false)
         connectionSpinner.visibility = View.GONE
         connectionMessage.text = "✓  Koneksi Berhasil!\\nMenampilkan video dari HP anak…"
         connectionMessage.setTextColor(Color.rgb(125, 255, 174))
@@ -387,6 +396,7 @@ class CameraViewerActivity : Activity() {
         if (isFinishing || isDestroyed) return
         videoReceived = true
         backupPauseHandler.removeCallbacks(connectionTimeout)
+        connectionRadar?.setAnimating(false)
         connectionOverlay.visibility = View.GONE
         cameraContent.visibility = View.VISIBLE
     }
@@ -394,6 +404,7 @@ class CameraViewerActivity : Activity() {
     private fun showConnectionFailure(message: String) {
         if (isFinishing || isDestroyed || videoReceived) return
         backupPauseHandler.removeCallbacks(connectionTimeout)
+        connectionRadar?.setAnimating(false)
         reconnectJob?.cancel()
         reconnectJob = null
         cameraContent.visibility = View.GONE
@@ -409,6 +420,12 @@ class CameraViewerActivity : Activity() {
     private fun retryCameraConnection() {
         if (connecting || isFinishing || isDestroyed) return
         videoReceived = false
+        sessionExpired = false
+        cameraSessionHeartbeatJob?.cancel()
+        cameraSessionHeartbeatJob = null
+        cameraSessionId = null
+        lastChildHeartbeatAt = 0L
+        connectionAttemptJob?.cancel()
         reconnectJob?.cancel()
         reconnectJob = null
         showConnectionLoading("Mencoba menghubungkan kembali…")
@@ -428,24 +445,31 @@ class CameraViewerActivity : Activity() {
     private fun cancelCameraConnection() {
         if (stopping || isFinishing) return
         stopping = true
+        sessionExpired = true
+        connectionAttemptJob?.cancel()
+        connectionAttemptJob = null
         reconnectJob?.cancel()
         reconnectJob = null
-        sendCameraCommand("stop", facing, closeAfter = true)
+        cameraSessionHeartbeatJob?.cancel()
+        cameraSessionHeartbeatJob = null
+        sendCameraStopInBackground()
+        finish()
     }
 
     private fun connectToCameraRoom() {
         if (connecting || isFinishing || isDestroyed) return
         connecting = true
         showConnectionLoading("Menghubungkan ke kamera HP anak…")
-        scope.launch {
+        connectionAttemptJob = scope.launch {
             try {
+                kotlinx.coroutines.withTimeout(22_000L) {
                 status.text = "Meminta akses tayangan kamera…"
                 val idToken = FirebaseAuth.getInstance().currentUser
                     ?.getIdToken(false)?.awaitResult()?.token
                     ?: throw IllegalStateException("Sesi Firebase orang tua tidak tersedia")
                 val response = withContext(Dispatchers.IO) {
                     postJson("$WORKER_BASE/camera-token", JSONObject()
-                        .put("idToken", idToken).put("code", code))
+                        .put("idToken", idToken).put("code", code), timeoutMs = 8000)
                 }
                 if (response.optString("role") != "parent") {
                     throw IllegalStateException("Akun ini bukan anggota keluarga untuk perangkat tersebut")
@@ -498,8 +522,9 @@ class CameraViewerActivity : Activity() {
                                             }
                                         }
                                     }
+                                    is RoomEvent.DataReceived -> handleCameraSessionData(event)
                                     is RoomEvent.Disconnected -> {
-                                        if (room === candidateRoom) {
+                                        if (room === candidateRoom && !sessionExpired) {
                                             room = null
                                             remoteAudioTracks.clear()
                                             runOnUiThread {
@@ -530,7 +555,7 @@ class CameraViewerActivity : Activity() {
                 val selection = JSONObject().put("idToken", idToken).put("code", code)
                     .put("kind", "camera").put("serverId", liveKitConnection.serverId)
                 withContext(Dispatchers.IO) {
-                    postJson("$WORKER_BASE/select-server", selection)
+                    postJson("$WORKER_BASE/select-server", selection, timeoutMs = 5000)
                 }
                 cameraAudioServerId = liveKitConnection.serverId
                 room = activeRoom
@@ -539,7 +564,18 @@ class CameraViewerActivity : Activity() {
                     if (audioToken != null) connectToCameraAudioRoom(audioToken, liveKitConnection.serverId)
                 }
                 status.text = "Server disamakan • meminta kamera HP anak…"
-                sendCameraCommand("start", "front", closeAfter = false)
+                val sessionId = cameraSessionId ?: UUID.randomUUID().toString().also {
+                    cameraSessionId = it
+                    lastChildHeartbeatAt = android.os.SystemClock.elapsedRealtime()
+                }
+                startCameraSessionHeartbeat(sessionId)
+                sendCameraCommand("start", "front", closeAfter = false, requestIdOverride = sessionId)
+                }
+            } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                room = null
+                showConnectionFailure("Waktu penyambungan habis. Periksa jaringan lalu tekan Coba Lagi.")
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: Exception) {
                 // LiveKitFailover releases failed candidate rooms, but clear the
                 // activity reference too so the retry guard does not mistake a
@@ -553,6 +589,7 @@ class CameraViewerActivity : Activity() {
                 showConnectionFailure(reason)
             } finally {
                 connecting = false
+                connectionAttemptJob = null
             }
         }
     }
@@ -708,7 +745,7 @@ class CameraViewerActivity : Activity() {
                     JSONObject()
                         .put("idToken", idToken)
                         .put("code", code)
-                        .put("requestId", UUID.randomUUID().toString())
+                        .put("requestId", requestIdOverride ?: UUID.randomUUID().toString())
                         .put("action", "stop")
                         .put("facing", facing)
                         .put("resolution", selectedResolution),
@@ -728,7 +765,7 @@ class CameraViewerActivity : Activity() {
         finish()
     }
 
-    private fun sendCameraCommand(action: String, requestedFacing: String, closeAfter: Boolean, resolution: String? = null) {
+    private fun sendCameraCommand(action: String, requestedFacing: String, closeAfter: Boolean, resolution: String? = null, requestIdOverride: String? = null) {
         scope.launch {
             try {
                 val idToken = FirebaseAuth.getInstance().currentUser
@@ -777,6 +814,97 @@ class CameraViewerActivity : Activity() {
             return response
         } finally {
             connection.disconnect()
+        }
+    }
+
+    private fun startCameraSessionHeartbeat(sessionId: String) {
+        if (cameraSessionHeartbeatJob?.isActive == true) return
+        sessionExpired = false
+        lastChildHeartbeatAt = android.os.SystemClock.elapsedRealtime()
+        cameraSessionHeartbeatJob = scope.launch {
+            while (cameraSessionId == sessionId && !sessionExpired && !isFinishing && !isDestroyed) {
+                if (android.os.SystemClock.elapsedRealtime() - lastChildHeartbeatAt > 25_000L) {
+                    expireCameraSession(sessionId, "HP anak tidak merespons. Sesi Camera Live telah diakhiri.")
+                    break
+                }
+                val packet = JSONObject()
+                    .put("type", "heartbeat")
+                    .put("from", "parent")
+                    .put("sessionId", sessionId)
+                    .toString().toByteArray(Charsets.UTF_8)
+                val activeRoom = room
+                if (activeRoom != null) {
+                    runCatching {
+                        activeRoom.localParticipant.publishData(packet, topic = "camera-session-v1")
+                    }
+                }
+                kotlinx.coroutines.delay(5_000L)
+            }
+        }
+    }
+
+    private fun handleCameraSessionData(event: RoomEvent.DataReceived) {
+        if (event.topic != "camera-session-v1" || event.participant == null) return
+        val activeId = cameraSessionId ?: return
+        try {
+            val packet = JSONObject(event.data.toString(Charsets.UTF_8))
+            if (packet.optString("type") == "heartbeat" &&
+                packet.optString("from") == "child" &&
+                packet.optString("sessionId") == activeId
+            ) {
+                lastChildHeartbeatAt = android.os.SystemClock.elapsedRealtime()
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun expireCameraSession(sessionId: String?, message: String) {
+        if (sessionExpired || isFinishing || isDestroyed) return
+        if (sessionId != null && cameraSessionId != sessionId) return
+        sessionExpired = true
+        cameraSessionId = null
+        lastChildHeartbeatAt = 0L
+        cameraSessionHeartbeatJob?.cancel()
+        cameraSessionHeartbeatJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+        connectionAttemptJob?.cancel()
+        connectionAttemptJob = null
+        videoReceived = false
+        val oldRoom = room
+        room = null
+        roomEventsJob?.cancel()
+        roomEventsJob = null
+        if (oldRoom != null) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try { oldRoom.disconnect() } finally { oldRoom.release() }
+            }
+        }
+        showConnectionFailure(message)
+        sendCameraStopInBackground()
+    }
+
+    private fun sendCameraStopInBackground() {
+        val stopScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        stopScope.launch {
+            try {
+                val idToken = FirebaseAuth.getInstance().currentUser
+                    ?.getIdToken(false)?.awaitResult()?.token ?: return@launch
+                postJson(
+                    "$WORKER_BASE/request-camera",
+                    JSONObject()
+                        .put("idToken", idToken)
+                        .put("code", code)
+                        .put("requestId", UUID.randomUUID().toString())
+                        .put("action", "stop")
+                        .put("facing", facing)
+                        .put("resolution", selectedResolution),
+                    timeoutMs = 2500
+                )
+            } catch (_: Exception) {
+                // The child also enforces the 25-second heartbeat lease locally.
+            } finally {
+                stopScope.cancel()
+            }
         }
     }
 
@@ -898,6 +1026,11 @@ class CameraViewerActivity : Activity() {
     override fun onDestroy() {
         reconnectJob?.cancel()
         reconnectJob = null
+        connectionAttemptJob?.cancel()
+        connectionAttemptJob = null
+        cameraSessionHeartbeatJob?.cancel()
+        cameraSessionHeartbeatJob = null
+        cameraSessionId = null
         cameraAudioReconnectJob?.cancel()
         cameraAudioReconnectJob = null
         cameraAudioEventsJob?.cancel()
@@ -932,6 +1065,12 @@ class CameraViewerActivity : Activity() {
 private class CameraRadarView(context: android.content.Context) : View(context) {
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     private val startedAt = android.os.SystemClock.uptimeMillis()
+    @Volatile private var animating = true
+    fun setAnimating(value: Boolean) {
+        if (animating == value) return
+        animating = value
+        invalidate()
+    }
     override fun onDraw(canvas: android.graphics.Canvas) {
         super.onDraw(canvas)
         val cx = width / 2f
@@ -970,7 +1109,7 @@ private class CameraRadarView(context: android.content.Context) : View(context) 
         paint.color = Color.rgb(70, 255, 178)
         canvas.drawCircle(cx + kotlin.math.cos(a).toFloat()*r*0.91f,
             cy + kotlin.math.sin(a).toFloat()*r*0.91f, 5f*resources.displayMetrics.density, paint)
-        postInvalidateDelayed(32L)
+        if (animating) postInvalidateDelayed(32L)
     }
 }
 
