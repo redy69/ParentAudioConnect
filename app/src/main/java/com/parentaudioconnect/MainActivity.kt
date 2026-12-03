@@ -3706,6 +3706,7 @@ private var receivedMp3File: File? = null
     }
 
     private fun performFamilySignOut() {
+        closeParentAccountSettings()
         parentRosterListener?.remove()
         parentRosterListener = null
         childListeners.values.forEach { it.remove() }
@@ -3757,6 +3758,9 @@ private var receivedMp3File: File? = null
             childDeviceStatusText.visibility = View.GONE
             childAppActivityStatusText.visibility = View.GONE
             childAudioActivityText.visibility = View.GONE
+            selectedChildButton.visibility = View.GONE
+            childrenContainer.visibility = View.GONE
+            addChildButton.visibility = View.GONE
         }
         if (!familyPermissions["gallery"].orFalse()) {
             rootLayout.findViewWithTag<View>("family_gallery_action")?.visibility = View.GONE
@@ -8476,8 +8480,11 @@ private var receivedMp3File: File? = null
                         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
                             .putString("selected_child_code", selectedChildCode).apply()
                     }
-                    if (childNames.isEmpty()) {
+                    if (childNames.isEmpty() && !isFamilyMember()) {
                         returnParentToRoleSelection()
+                    } else if (childNames.isEmpty()) {
+                        showParentDashboard()
+                        statusText.text = "Belum ada perangkat anak. Anda tetap menjadi anggota keluarga."
                     } else {
                         renderChildrenList()
                         updateSelectedChildButton()
