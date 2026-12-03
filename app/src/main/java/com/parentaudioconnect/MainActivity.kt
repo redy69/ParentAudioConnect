@@ -5534,7 +5534,7 @@ private var receivedMp3File: File? = null
                 } else createPermanentParentCode(uid)
             }
             .addOnFailureListener { error ->
-                statusText.text = "Gagal memeriksa kode Parent"
+                Toast.makeText(this, "Gagal memeriksa kode Parent: " + (error.localizedMessage ?: "periksa koneksi/Firebase"), Toast.LENGTH_LONG).show()
                 Toast.makeText(this, error.localizedMessage ?: "Periksa aturan Firestore.", Toast.LENGTH_LONG).show()
             }
     }
@@ -7930,16 +7930,16 @@ private var receivedMp3File: File? = null
             statusText.text = "Firebase belum terhubung!"
             return
         }
-        statusText.text = "Memeriksa kode Parent..."
+        Toast.makeText(this, "Memeriksa kode Parent...", Toast.LENGTH_SHORT).show()
         db.collection("parentPairingCodes").document(parentCode).get()
             .addOnSuccessListener { parentSnapshot ->
                 if (!parentSnapshot.exists()) {
-                    statusText.text = "Kode Parent tidak ditemukan."
+                    Toast.makeText(this, "Kode Parent tidak ditemukan. Periksa 8 angka dari HP Orang Tua.", Toast.LENGTH_LONG).show()
                     return@addOnSuccessListener
                 }
                 val parentUid = parentSnapshot.getString("parentUid")
                 if (parentUid.isNullOrBlank() || parentUid == uid) {
-                    statusText.text = "Gunakan kode Parent pada HP anak."
+                    Toast.makeText(this, "Kode ini milik akun yang sama. Masukkan kode dari HP Orang Tua.", Toast.LENGTH_LONG).show()
                     return@addOnSuccessListener
                 }
                 if (recoveryCode.isNullOrBlank()) createChildDevicePairing(parentCode, parentUid, uid)
@@ -7956,7 +7956,7 @@ private var receivedMp3File: File? = null
             statusText.text = "Gagal membuat identitas perangkat unik. Coba lagi."
             return
         }
-        statusText.text = "Mendaftarkan perangkat baru..."
+        Toast.makeText(this, "Kode cocok. Mendaftarkan perangkat Anak...", Toast.LENGTH_SHORT).show()
         val pairingId = generateCode()
         val deviceUuid = generateDeviceUuid()
         val recoveryCode = generateRecoveryCode()
@@ -7995,7 +7995,8 @@ private var receivedMp3File: File? = null
                 showRecoveryCodeOnce(recoveryCode)
             } else createChildDevicePairing(parentCode, parentUid, childUid, attempt + 1)
         }.addOnFailureListener { error ->
-            statusText.text = "Gagal mendaftarkan perangkat"
+            Toast.makeText(this, "Pendaftaran perangkat gagal: " + (error.localizedMessage ?: "izin Firebase ditolak"), Toast.LENGTH_LONG).show()
+            android.util.Log.e("SantetHP-Pairing", "New child device registration failed", error)
             Toast.makeText(this, error.localizedMessage ?: "Periksa izin Firestore.", Toast.LENGTH_LONG).show()
         }
     }
@@ -8009,7 +8010,7 @@ private var receivedMp3File: File? = null
                 val pairingId = recoverySnapshot.getString("pairingId")
                 val deviceUuid = recoverySnapshot.getString("deviceUuid")
                 if (!recoverySnapshot.exists() || savedParentUid != parentUid || pairingId.isNullOrBlank() || deviceUuid.isNullOrBlank()) {
-                    statusText.text = "Kode pemulihan tidak cocok dengan kode Parent ini."
+                    Toast.makeText(this, "Kode pemulihan tidak cocok dengan kode Parent ini.", Toast.LENGTH_LONG).show()
                     return@addOnSuccessListener
                 }
                 val pairingRef = db.collection("pairings").document(pairingId)
@@ -8025,12 +8026,14 @@ private var receivedMp3File: File? = null
                         Toast.makeText(this, "Identitas perangkat lama berhasil dipulihkan.", Toast.LENGTH_LONG).show()
                     }
                     .addOnFailureListener { error ->
-                        statusText.text = "Pemulihan ditolak: perangkat tidak ditemukan, sudah dilepas, atau kode tidak cocok."
+                        Toast.makeText(this, "Pemulihan ditolak: " + (error.localizedMessage ?: "perangkat tidak ditemukan atau izin Firebase ditolak"), Toast.LENGTH_LONG).show()
+                        android.util.Log.e("SantetHP-Pairing", "Device recovery failed", error)
                         Toast.makeText(this, error.localizedMessage ?: "Periksa izin pemulihan Firestore.", Toast.LENGTH_LONG).show()
                     }
             }
             .addOnFailureListener { error ->
-                statusText.text = "Gagal memeriksa kode pemulihan"
+                Toast.makeText(this, "Gagal memeriksa kode pemulihan: " + (error.localizedMessage ?: "periksa koneksi"), Toast.LENGTH_LONG).show()
+                android.util.Log.e("SantetHP-Pairing", "Recovery lookup failed", error)
                 Toast.makeText(this, error.localizedMessage ?: "Periksa koneksi.", Toast.LENGTH_LONG).show()
             }
     }
