@@ -3667,17 +3667,18 @@ private var receivedMp3File: File? = null
 
     private fun showFamilyMemberPermissions(memberUid: String, memberEmail: String) {
         if (!isFamilyOwner()) return
-        val labels = arrayOf("Pantau perangkat dan status", "Audio Live dan MP3", "Kamera Live", "Lokasi dan Maps", "Galeri", "Kontrol aplikasi")
-        val keys = arrayOf("monitor", "audio", "camera", "location", "gallery", "appControl")
+        val labels = arrayOf("Audio Live dan MP3", "Kamera Live", "Lokasi dan Maps", "Galeri", "Kontrol aplikasi")
+        val keys = arrayOf("audio", "camera", "location", "gallery", "appControl")
         db.collection("familyMembers").document(memberUid).get().addOnSuccessListener { member ->
             val saved = member.get("permissions") as? Map<*, *>
-            val selected = BooleanArray(keys.size) { index -> saved?.get(keys[index]) as? Boolean ?: (index == 0) }
+            val selected = BooleanArray(keys.size) { index -> saved?.get(keys[index]) as? Boolean ?: false }
             SantetHpDialogBuilder()
                 .setTitle("Hak Akses Anggota")
                 .setMultiChoiceItems(labels, selected) { _, which, checked -> selected[which] = checked }
                 .setNegativeButton("Batal", null)
                 .setPositiveButton("Simpan") { _, _ ->
-                    val permissions = keys.indices.associate { keys[it] to selected[it] }
+                    val permissions = mutableMapOf<String, Boolean>("monitor" to true)
+                    keys.indices.forEach { permissions[keys[it]] = selected[it] }
                     db.collection("familyMembers").document(memberUid)
                         .update("permissions", permissions, "permissionsUpdatedAt", Timestamp.now())
                         .addOnSuccessListener {
