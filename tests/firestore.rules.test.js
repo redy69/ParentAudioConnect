@@ -951,3 +951,74 @@ test("new family member cannot self-grant camera or audio permissions during inv
   });
   await assertFails(batch.commit());
 });
+
+
+test("only the family Owner can create code and email invitations", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`families/${FAMILY_OWNER}`).set({
+      ownerUid: FAMILY_OWNER,
+      ownerEmail: "owner@example.com"
+    });
+    await context.firestore().doc(`familyMembers/${FAMILY_MEMBER}`).set({
+      familyId: FAMILY_OWNER,
+      uid: FAMILY_MEMBER,
+      email: FAMILY_EMAIL,
+      role: "member",
+      status: "active",
+      permissions: FAMILY_PERMISSIONS
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(FAMILY_OWNER, { email: "owner@example.com" }).firestore();
+  const expiresAt = Timestamp.fromMillis(Date.now() + 23 * 60 * 60 * 1000);
+  await assertSucceeds(setDoc(doc(ownerDb, "familyInvitations", "d".repeat(64)), {
+    familyId: FAMILY_OWNER,
+    ownerUid: FAMILY_OWNER,
+    type: "code",
+    invitedEmail: "",
+    status: "pending",
+    createdAt: Timestamp.now(),
+    expiresAt
+  }));
+  await assertSucceeds(setDoc(doc(ownerDb, "familyInvitations", "email-invite-owner"), {
+    familyId: FAMILY_OWNER,
+    ownerUid: FAMILY_OWNER,
+    type: "email",
+    invitedEmail: "another@example.com",
+    status: "pending",
+    createdAt: Timestamp.now(),
+    expiresAt
+  }));
+
+  const memberDb = testEnv.authenticatedContext(FAMILY_MEMBER, { email: FAMILY_EMAIL }).firestore();
+  await assertFails(setDoc(doc(memberDb, "familyInvitations", "e".repeat(64)), {
+    familyId: FAMILY_OWNER,
+    ownerUid: FAMILY_OWNER,
+    type: "code",
+    invitedEmail: "",
+    status: "pending",
+    createdAt: Timestamp.now(),
+    expiresAt
+  }));
+});
+
+test("only the Owner can change a member's permissions", async () => {
+  await seedFamilyMember();
+  const ownerDb = testEnv.authenticatedContext(FAMILY_OWNER, { email: "owner@example.com" }).firestore();
+  const memberDb = testEnv.authenticatedContext(FAMILY_MEMBER, { email: FAMILY_EMAIL }).firestore();
+  const updatedPermissions = {
+    monitor: true,
+    audio: true,
+    camera: true,
+    location: false,
+    gallery: false,
+    appControl: false
+  };
+  await assertSucceeds(updateDoc(doc(ownerDb, "familyMembers", FAMILY_MEMBER), {
+    permissions: updatedPermissions,
+    permissionsUpdatedAt: Timestamp.now()
+  }));
+  await assertFails(updateDoc(doc(memberDb, "familyMembers", FAMILY_MEMBER), {
+    permissions: { ...updatedPermissions, camera: false }
+  }));
+});
