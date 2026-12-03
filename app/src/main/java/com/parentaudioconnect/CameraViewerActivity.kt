@@ -397,7 +397,7 @@ class CameraViewerActivity : Activity() {
             connectionOverlay.getChildAt(3).visibility = View.GONE
         }
         Handler(Looper.getMainLooper()).postDelayed({
-            if (!isFinishing && !isDestroyed) {
+            if (!isFinishing && !isDestroyed && videoReceived && cameraSessionId != null) {
                 connectionOverlay.visibility = View.GONE
                 cameraContent.visibility = View.VISIBLE
             }
@@ -820,6 +820,7 @@ class CameraViewerActivity : Activity() {
     private fun stopCameraAndClose() {
         if (stopping) return
         stopping = true
+        val endingSessionId = cameraSessionId
         endParentCameraSession(sendStopCommand = false)
 
         // Close the parent viewer immediately. The remote stop request must never
@@ -835,7 +836,7 @@ class CameraViewerActivity : Activity() {
                     JSONObject()
                         .put("idToken", idToken)
                         .put("code", code)
-                        .put("requestId", UUID.randomUUID().toString())
+                        .put("requestId", endingSessionId ?: UUID.randomUUID().toString())
                         .put("action", "stop")
                         .put("facing", facing)
                         .put("resolution", selectedResolution),
