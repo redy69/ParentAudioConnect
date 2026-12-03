@@ -479,3 +479,5 @@ service cloud.firestore {
     }
   }
 }
+
+// Deployment retry after Firebase Rules Admin role was granted.
