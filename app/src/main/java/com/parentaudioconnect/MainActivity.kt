@@ -3587,7 +3587,7 @@ private var receivedMp3File: File? = null
         val ownerUid = auth.currentUser?.uid ?: return
         val code = buildString {
             val random = SecureRandom()
-            repeat(12) { append(characters[random.nextInt(characters.length)]) }
+            repeat(16) { append(characters[random.nextInt(characters.length)]) }
         }
         val now = System.currentTimeMillis()
         val invitationRef = db.collection("familyInvitations").document(familyHash(code))
