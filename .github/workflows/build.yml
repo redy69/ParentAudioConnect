@@ -18,6 +18,7 @@ on:
       - feature/santethp-360p-adaptive-exposure
       - feature/gallery-turn-fallback
       - fix/family-invite-six-char-permission
+      - fix/family-member-camera-permissions
 
 permissions:
   contents: write
