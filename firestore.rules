@@ -33,6 +33,20 @@ service cloud.firestore {
       );
     }
 
+    function canAccessPairings(ownerUid) {
+      return signedIn() && (
+        request.auth.uid == ownerUid ||
+        (isActiveFamilyMember(ownerUid) && (
+          hasFamilyPermission(ownerUid, 'monitor') ||
+          hasFamilyPermission(ownerUid, 'audio') ||
+          hasFamilyPermission(ownerUid, 'camera') ||
+          hasFamilyPermission(ownerUid, 'location') ||
+          hasFamilyPermission(ownerUid, 'gallery') ||
+          hasFamilyPermission(ownerUid, 'appControl')
+        ))
+      );
+    }
+
     function isActiveUnclaimedPairing() {
       return signedIn()
         && resource.data.childUid == null
@@ -128,6 +142,17 @@ service cloud.firestore {
         && (!changed.hasAny(['notificationAllowedPackages'])
           || (request.resource.data.notificationAllowedPackages is list
             && request.resource.data.notificationAllowedPackages.size() <= 300));
+    }
+
+    function validFamilyMemberSettingsUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['blockedApps', 'appBlockUpdatedAt'])
+        && resource.data.appBlockConsent == true
+        && (!changed.hasAny(['blockedApps'])
+          || (request.resource.data.blockedApps is list
+            && request.resource.data.blockedApps.size() <= 100))
+        && (!changed.hasAny(['appBlockUpdatedAt'])
+          || request.resource.data.appBlockUpdatedAt is timestamp);
     }
 
     function validChildStatusUpdate() {
@@ -507,9 +532,9 @@ service cloud.firestore {
           && request.resource.data.expiresAt <= request.time + duration.value(5, 'm')
         ) || validNewChildDeviceCreate(code);
 
-      allow get: if isParent() || isChild() || canAccessFamily(resource.data.parentUid) || isActiveUnclaimedPairing();
-      // Owners and active family members can list the owner's paired Child devices.
-      allow list: if canAccessFamily(resource.data.parentUid);
+      allow get: if isParent() || isChild() || canAccessPairings(resource.data.parentUid) || isActiveUnclaimedPairing();
+      // Owners and active family members with at least one granted feature can list Child devices.
+      allow list: if canAccessPairings(resource.data.parentUid);
 
       // Legacy one-time claim plus Android-ID-proven identity restoration.
       allow update: if (
@@ -551,8 +576,13 @@ service cloud.firestore {
           && request.resource.data.recoveryHash == resource.data.recoveryHash
         );
 
-      // Parent-controlled settings: schedule and the selected blocked-app list.
+      // Owner-controlled settings: schedules, servers and all family configuration.
       allow update: if isParent() && validParentSettingsUpdate();
+
+      // A family member may adjust only app-block lists when the Owner explicitly grants it.
+      allow update: if isActiveFamilyMember(resource.data.parentUid)
+        && hasFamilyPermission(resource.data.parentUid, 'appControl')
+        && validFamilyMemberSettingsUpdate();
 
       // Child-reported status, opt-ins and activity; no parent identity/settings fields.
       allow update: if isChild() && validChildStatusUpdate();
