@@ -1161,8 +1161,8 @@ private var receivedMp3File: File? = null
         rootLayout.addView(childrenContainer)
         parentOnlyViews.add(childrenContainer)
         rootLayout.addView(parentButton)
-        rootLayout.addView(childButton)
         rootLayout.addView(familyMemberButton)
+        rootLayout.addView(childButton)
         val statusHeading = TextView(this).apply {
             text = "STATUS APLIKASI"
             textSize = 11.5f
@@ -3446,55 +3446,45 @@ private var receivedMp3File: File? = null
         pendingFamilyMemberLogin = false
         pendingFamilyCodeJoin = false
         val uid = user.uid
-        db.collection("families").document(uid).get()
-            .addOnSuccessListener { ownerFamily ->
-                if (ownerFamily.exists()) {
-                    activateParentAccount()
+        val email = user.email!!.trim().lowercase()
+        db.collection("familyMembers").document(uid).get()
+            .addOnSuccessListener { membership ->
+                if (membership.exists() && membership.getString("status") == "active") {
+                    activateFamilyMember(membership)
                     return@addOnSuccessListener
                 }
-                db.collection("familyMembers").document(uid).get()
-                    .addOnSuccessListener { membership ->
-                        if (membership.exists() && membership.getString("status") == "active") {
-                            activateFamilyMember(membership)
-                            return@addOnSuccessListener
+                if (joinByCode) {
+                    promptFamilyInviteCode(email)
+                    return@addOnSuccessListener
+                }
+                // Invitation lookup must happen before creating/activating an Owner family.
+                // This also recovers accounts that were previously misclassified as Owner.
+                db.collection("familyInvitations")
+                    .whereEqualTo("invitedEmail", email)
+                    .whereEqualTo("type", "email")
+                    .whereEqualTo("status", "pending")
+                    .limit(1)
+                    .get()
+                    .addOnSuccessListener { invitations ->
+                        val invitation = invitations.documents.firstOrNull()
+                        if (invitation != null) {
+                            redeemFamilyInvitation(invitation.reference, email)
+                        } else {
+                            activateParentAccount()
                         }
-                        val email = user.email!!.trim().lowercase()
-                        if (joinByCode) {
-                            promptFamilyInviteCode(email)
-                            return@addOnSuccessListener
-                        }
-                        db.collection("familyInvitations")
-                            .whereEqualTo("invitedEmail", email)
-                            .whereEqualTo("type", "email")
-                            .whereEqualTo("status", "pending")
-                            .limit(1)
-                            .get()
-                            .addOnSuccessListener { invitations ->
-                                val invitation = invitations.documents.firstOrNull()
-                                if (invitation != null) {
-                                    redeemFamilyInvitation(invitation.reference, email)
-                                } else {
-                                    activateParentAccount()
-                                }
-                            }
-                            .addOnFailureListener { error ->
-                                // Never turn a failed invitation lookup into Owner access.
-                                // That would silently place an invited account in the wrong family.
-                                Toast.makeText(
-                                    this,
-                                    "Tidak dapat memeriksa undangan. Periksa koneksi atau aturan akses Firebase, lalu coba lagi.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                                showRoleSelection()
-                            }
                     }
                     .addOnFailureListener { error ->
-                        Toast.makeText(this, "Gagal memeriksa keanggotaan: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
+                        // Never turn a failed invitation lookup into Owner access.
+                        Toast.makeText(
+                            this,
+                            "Tidak dapat memeriksa undangan. Periksa koneksi atau aturan akses Firebase, lalu coba lagi.",
+                            Toast.LENGTH_LONG
+                        ).show()
                         showRoleSelection()
                     }
             }
             .addOnFailureListener { error ->
-                Toast.makeText(this, "Gagal memeriksa akun keluarga: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Gagal memeriksa keanggotaan: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
                 showRoleSelection()
             }
     }
