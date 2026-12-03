@@ -873,7 +873,7 @@ class CameraViewerActivity : Activity() {
                     postJson("$WORKER_BASE/request-camera", JSONObject()
                         .put("idToken", idToken)
                         .put("code", code)
-                        .put("requestId", UUID.randomUUID().toString())
+                        .put("requestId", requestId ?: UUID.randomUUID().toString())
                         .put("sessionId", requestId ?: "")
                         .put("action", action)
                         .put("facing", requestedFacing)
