@@ -14,12 +14,12 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-async function createLiveKitToken(env, uid, room, canPublish) {
+async function createLiveKitToken(env, uid, room, canPublish, canPublishData = canPublish) {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "HS256", typ: "JWT" };
   const payload = {
     iss: env.LIVEKIT_API_KEY, sub: uid, iat: now, nbf: now - 5, exp: now + 600,
-    video: { roomJoin: true, room, canPublish, canSubscribe: true, canPublishData: canPublish }
+    video: { roomJoin: true, room, canPublish, canSubscribe: true, canPublishData }
   };
   const unsigned = base64url(encoder.encode(JSON.stringify(header))) + "." +
     base64url(encoder.encode(JSON.stringify(payload)));
@@ -46,13 +46,13 @@ function getLiveKitProjects(env) {
   return projects;
 }
 
-async function createLiveKitCandidates(projects, uid, room, canPublish) {
+async function createLiveKitCandidates(projects, uid, room, canPublish, canPublishData = canPublish) {
   const candidates = [];
   for (const project of projects) {
     try {
       const token = await createLiveKitToken(
         { LIVEKIT_API_KEY: project.apiKey, LIVEKIT_API_SECRET: project.apiSecret },
-        uid, room, canPublish
+        uid, room, canPublish, canPublishData
       );
       candidates.push({ id: project.id, token, serverUrl: project.url });
     } catch (_) {
@@ -136,7 +136,7 @@ async function getFcmAccessToken(env) {
 }
 
 
-async function sendCameraRequest(env, fcmToken, code, requestId, command, facing, serverId) {
+async function sendCameraRequest(env, fcmToken, code, requestId, command, facing, serverId, sessionId) {
   const credentials = await getFcmAccessToken(env);
   const response = await fetch(
     "https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(credentials.projectId) + "/messages:send",
@@ -149,7 +149,7 @@ async function sendCameraRequest(env, fcmToken, code, requestId, command, facing
       body: JSON.stringify({
         message: {
           token: fcmToken,
-          data: { command, code, requestId, facing, serverId: serverId || "main" },
+          data: { command, code, requestId, sessionId: sessionId || "", facing, serverId: serverId || "main" },
           android: { priority: "HIGH", ttl: "30s" }
         }
       })
@@ -297,13 +297,16 @@ export default {
         if (typeof body.requestId !== "string" || !/^[A-Za-z0-9_-]{8,80}$/.test(body.requestId)) {
           return jsonResponse({ error: "Invalid request ID" }, 400);
         }
+        if (body.sessionId !== undefined && (typeof body.sessionId !== "string" || !/^[A-Za-z0-9_-]{8,80}$/.test(body.sessionId))) {
+          return jsonResponse({ error: "Invalid session ID" }, 400);
+        }
         const action = body.action || "start";
         const commands = { start: "CAMERA_START", switch: "CAMERA_SWITCH", stop: "CAMERA_STOP" };
         const command = commands[action];
         if (!command) return jsonResponse({ error: "Invalid camera action" }, 400);
         const facing = body.facing === "front" ? "front" : "back";
         await sendCameraRequest(env, childFcmToken, code, body.requestId, command, facing,
-          fields.cameraLiveKitServerId?.stringValue || "main");
+          fields.cameraLiveKitServerId?.stringValue || "main", body.sessionId || "");
         return jsonResponse({ sent: true, requestId: body.requestId, action });
       }
 
@@ -363,7 +366,7 @@ export default {
 
       const room = kind === "camera" ? roomBase + "_camera" : roomBase;
       const canPublish = kind === "camera" ? !isParent : isParent;
-      const servers = await createLiveKitCandidates(projects, callerUid, room, canPublish);
+      const servers = await createLiveKitCandidates(projects, callerUid, room, canPublish, kind === "camera" ? true : canPublish);
       const primary = servers[0];
       return jsonResponse({
         token: primary.token, serverUrl: primary.serverUrl, serverId: primary.id,
