@@ -9,6 +9,7 @@ import {
   Timestamp,
   collection,
   deleteField,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -810,6 +811,7 @@ test("only the invited email can discover an email family invitation", async () 
   const invitedQuery = query(
     collection(invitedDb, "familyInvitations"),
     where("invitedEmail", "==", FAMILY_EMAIL),
+    where("type", "==", "email"),
     where("status", "==", "pending")
   );
   await assertSucceeds(getDocs(invitedQuery));
@@ -818,6 +820,7 @@ test("only the invited email can discover an email family invitation", async () 
   const outsiderQuery = query(
     collection(outsiderDb, "familyInvitations"),
     where("invitedEmail", "==", "outsider@example.com"),
+    where("type", "==", "email"),
     where("status", "==", "pending")
   );
   await assertFails(getDocs(outsiderQuery));
@@ -882,7 +885,7 @@ test("active family member can read the Owner's pairings but cannot remove or ch
   await assertFails(updateDoc(doc(memberDb, "pairings", PAIR_CODE), {
     usageScheduleEnabled: true
   }));
-  await assertFails(deleteField());
+  await assertFails(deleteDoc(doc(memberDb, "pairings", PAIR_CODE)));
 });
 
 test("family member app-control permission is required to update blocked apps", async () => {
