@@ -386,7 +386,7 @@ service cloud.firestore {
         && request.resource.data.permissions.keys().hasOnly([
           'monitor', 'audio', 'camera', 'location', 'gallery', 'appControl'
         ])
-        && request.resource.data.permissions.monitor is bool
+        && request.resource.data.permissions.monitor == true
         && request.resource.data.permissions.audio is bool
         && request.resource.data.permissions.camera is bool
         && request.resource.data.permissions.location is bool
