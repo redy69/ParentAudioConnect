@@ -9195,8 +9195,18 @@ private var receivedMp3File: File? = null
         serverId: String,
         onComplete: (Boolean, String?) -> Unit
     ) {
-        if (currentRole != "parent") {
-            onComplete(false, "Hanya perangkat orang tua yang dapat memilih server")
+        if (isFamilyMember()) {
+            // Members inherit the server returned by the authorized token endpoint.
+            // They must never write a server selection to the Owner's pairing.
+            if (serverId != activeLiveKitServerId) {
+                onComplete(false, "Anggota keluarga hanya dapat menggunakan server pilihan Pemilik")
+            } else {
+                onComplete(true, null)
+            }
+            return
+        }
+        if (!isFamilyOwner()) {
+            onComplete(false, "Hanya Pemilik yang dapat memilih server LiveKit")
             return
         }
         if (auth.currentUser == null) {
