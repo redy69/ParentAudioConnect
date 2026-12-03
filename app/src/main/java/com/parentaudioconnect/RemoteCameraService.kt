@@ -357,6 +357,12 @@ class RemoteCameraService : LifecycleService() {
                                 is RoomEvent.Disconnected -> if (isArmed() && room === candidateRoom) {
                                     room = null
                                     cameraTrack = null
+                                    cameraStopJob?.cancel()
+                                    cameraStopJob = null
+                                    activeCameraSessionId?.let {
+                                        pendingCameraRequestId = it
+                                        pendingCameraFacing = cameraFacing
+                                    }
                                     updateNotification("Koneksi kamera terputus • mencoba menyambungkan kembali…")
                                     // The retry loop waits for this connection attempt to finish.
                                     scheduleCameraReconnect()
@@ -1079,7 +1085,7 @@ class RemoteCameraService : LifecycleService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        endCameraSession("Sesi Camera Live dihentikan karena aplikasi anak ditutup")
+        // Removing the child's task ends Camera Live and disables standby as well.
         disarm()
         super.onTaskRemoved(rootIntent)
     }
