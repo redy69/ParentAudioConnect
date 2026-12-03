@@ -5508,6 +5508,7 @@ private var receivedMp3File: File? = null
             }
         }.addOnSuccessListener { created ->
             if (created) {
+                feedback?.text = "Pendaftaran berhasil. Menyiapkan layar Anak..."
                 getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putString("parent_pairing_code", code).apply()
                 showPermanentParentCode(code)
             } else createPermanentParentCode(uid, attempt + 1)
@@ -7882,26 +7883,42 @@ private var receivedMp3File: File? = null
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             isSingleLine = true
         }
+        val pairingFeedback = TextView(this).apply {
+            text = "Belum ada proses yang berjalan."
+            textSize = 13f
+            setTextColor(Color.rgb(35, 91, 62))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            visibility = View.GONE
+        }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(parentCodeInput)
             addView(recoveryInput)
+            addView(pairingFeedback)
         }
-        SantetHpDialogBuilder()
+        val dialog = SantetHpDialogBuilder()
             .setTitle("Hubungkan dengan Orang Tua")
             .setMessage("Masukkan kode Parent permanen. Jika data aplikasi HP lama terhapus, masukkan juga kode pemulihan perangkat.")
             .setView(popupContentCard(fields))
             .setNegativeButton("Batal", null)
-            .setPositiveButton("Hubungkan") { _, _ ->
+            .setPositiveButton("Hubungkan", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                pairingFeedback.visibility = View.VISIBLE
                 val parentCode = parentCodeInput.text.toString().trim()
                 val recoveryCode = recoveryInput.text.toString().trim()
                 if (!parentCode.matches(Regex("^[1-9][0-9]{7}$"))) {
-                    statusText.text = "Kode Parent harus 8 angka."
+                    pairingFeedback.text = "GAGAL: Kode Parent harus tepat 8 angka."
                 } else if (recoveryCode.isNotEmpty() && !recoveryCode.matches(Regex("^[0-9]{20}$"))) {
-                    statusText.text = "Kode pemulihan harus 20 angka."
-                } else joinPairing(parentCode, recoveryCode.ifBlank { null })
+                    pairingFeedback.text = "GAGAL: Kode pemulihan harus tepat 20 angka."
+                } else {
+                    pairingFeedback.text = "TOMBOL BERHASIL DITEKAN. Memeriksa kode Parent ke Firebase..."
+                    joinPairing(parentCode, recoveryCode.ifBlank { null }, pairingFeedback)
+                }
             }
-            .show()
+        }
+        dialog.show()
     }
 
     private fun completeChildPairing(pairingId: String, parentUid: String, recoveryCode: String?) {
@@ -7924,39 +7941,40 @@ private var receivedMp3File: File? = null
             .show()
     }
 
-    private fun joinPairing(parentCode: String, recoveryCode: String?) {
+    private fun joinPairing(parentCode: String, recoveryCode: String?, feedback: TextView) {
         val uid = auth.currentUser?.uid
         if (uid == null) {
-            statusText.text = "Firebase belum terhubung!"
+            feedback.text = "GAGAL: Akun Anak belum terhubung ke Firebase. Tutup lalu masuk sebagai Anak lagi."
             return
         }
-        Toast.makeText(this, "Memeriksa kode Parent...", Toast.LENGTH_SHORT).show()
+        feedback.text = "Mengirim permintaan pemeriksaan kode Parent..."
         db.collection("parentPairingCodes").document(parentCode).get()
             .addOnSuccessListener { parentSnapshot ->
                 if (!parentSnapshot.exists()) {
-                    Toast.makeText(this, "Kode Parent tidak ditemukan. Periksa 8 angka dari HP Orang Tua.", Toast.LENGTH_LONG).show()
+                    feedback.text = "GAGAL: Kode Parent tidak ditemukan. Periksa 8 angka dari HP Orang Tua."
                     return@addOnSuccessListener
                 }
                 val parentUid = parentSnapshot.getString("parentUid")
                 if (parentUid.isNullOrBlank() || parentUid == uid) {
-                    Toast.makeText(this, "Kode ini milik akun yang sama. Masukkan kode dari HP Orang Tua.", Toast.LENGTH_LONG).show()
+                    feedback.text = "GAGAL: Kode ini milik akun yang sama atau data Parent kosong."
                     return@addOnSuccessListener
                 }
-                if (recoveryCode.isNullOrBlank()) createChildDevicePairing(parentCode, parentUid, uid)
-                else restoreChildDevicePairing(parentUid, uid, recoveryCode)
+                feedback.text = "Kode Parent cocok. Melanjutkan pendaftaran perangkat..."
+                if (recoveryCode.isNullOrBlank()) createChildDevicePairing(parentCode, parentUid, uid, feedback = feedback)
+                else restoreChildDevicePairing(parentUid, uid, recoveryCode, feedback)
             }
             .addOnFailureListener { error ->
-                statusText.text = "Gagal memeriksa kode Parent"
-                Toast.makeText(this, error.localizedMessage ?: "Periksa koneksi dan aturan Firestore.", Toast.LENGTH_LONG).show()
+                feedback.text = "GAGAL MEMERIKSA FIREBASE: " + (error.localizedMessage ?: error.javaClass.simpleName)
+                android.util.Log.e("SantetHP-Pairing", "Parent code lookup failed", error)
             }
     }
 
-    private fun createChildDevicePairing(parentCode: String, parentUid: String, childUid: String, attempt: Int = 0) {
+    private fun createChildDevicePairing(parentCode: String, parentUid: String, childUid: String, attempt: Int = 0, feedback: TextView? = null) {
         if (attempt >= 10) {
-            statusText.text = "Gagal membuat identitas perangkat unik. Coba lagi."
+            feedback?.text = "GAGAL: Tidak berhasil membuat identitas perangkat unik setelah 10 percobaan."
             return
         }
-        Toast.makeText(this, "Kode cocok. Mendaftarkan perangkat Anak...", Toast.LENGTH_SHORT).show()
+        feedback?.text = "Kode cocok. Mendaftarkan perangkat Anak ke Firebase..."
         val pairingId = generateCode()
         val deviceUuid = generateDeviceUuid()
         val recoveryCode = generateRecoveryCode()
@@ -7993,15 +8011,14 @@ private var receivedMp3File: File? = null
                     .apply()
                 completeChildPairing(pairingId, parentUid, recoveryCode)
                 showRecoveryCodeOnce(recoveryCode)
-            } else createChildDevicePairing(parentCode, parentUid, childUid, attempt + 1)
+            } else createChildDevicePairing(parentCode, parentUid, childUid, attempt + 1, feedback)
         }.addOnFailureListener { error ->
-            Toast.makeText(this, "Pendaftaran perangkat gagal: " + (error.localizedMessage ?: "izin Firebase ditolak"), Toast.LENGTH_LONG).show()
+            feedback?.text = "PENDAFTARAN DITOLAK FIREBASE: " + (error.localizedMessage ?: error.javaClass.simpleName)
             android.util.Log.e("SantetHP-Pairing", "New child device registration failed", error)
-            Toast.makeText(this, error.localizedMessage ?: "Periksa izin Firestore.", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun restoreChildDevicePairing(parentUid: String, childUid: String, recoveryCode: String) {
+    private fun restoreChildDevicePairing(parentUid: String, childUid: String, recoveryCode: String, feedback: TextView) {
         statusText.text = "Memulihkan identitas perangkat..."
         val recoveryHash = hashRecoveryCode(recoveryCode)
         db.collection("deviceRecoveries").document(recoveryHash).get()
