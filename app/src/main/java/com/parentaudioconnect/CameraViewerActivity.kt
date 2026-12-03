@@ -831,6 +831,12 @@ class CameraViewerActivity : Activity() {
         lastChildHeartbeatAt = android.os.SystemClock.elapsedRealtime()
         cameraSessionHeartbeatJob = scope.launch {
             while (cameraSessionId == sessionId && !sessionExpired && !isFinishing && !isDestroyed) {
+                val taskStillPresent = getSystemService(android.app.ActivityManager::class.java)
+                    ?.appTasks?.any { it.taskInfo.id == taskId } ?: true
+                if (!taskStillPresent) {
+                    expireCameraSession(sessionId, "Aplikasi orang tua ditutup. Sesi Camera Live dihentikan.")
+                    break
+                }
                 if (android.os.SystemClock.elapsedRealtime() - lastChildHeartbeatAt > 25_000L) {
                     expireCameraSession(sessionId, "HP anak tidak merespons. Sesi Camera Live telah diakhiri.")
                     break
