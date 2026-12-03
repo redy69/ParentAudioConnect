@@ -826,6 +826,12 @@ class CameraViewerActivity : Activity() {
         val endingSessionId = cameraSessionId
         endParentCameraSession(sendStopCommand = false)
 
+        // No session was created yet, so there is nothing remote to stop.
+        if (endingSessionId == null) {
+            finish()
+            return
+        }
+
         // Close the parent viewer immediately. The remote stop request must never
         // hold the UI open while a weak or unavailable network is timing out.
         val stopRequestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
