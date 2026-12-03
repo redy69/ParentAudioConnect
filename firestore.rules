@@ -397,6 +397,17 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/deviceIdentities/$(resource.data.deviceFingerprint)).data.pairingId == code
           && get(/databases/$(database)/documents/parentPairingCodes/$(resource.data.parentCode)).data.parentUid == resource.data.parentUid
         ) || (
+          isChild()
+          && !resource.data.keys().hasAny(['deviceFingerprint'])
+          && request.resource.data.deviceFingerprint is string
+          && request.resource.data.deviceFingerprint.matches('^[a-f0-9]{64}$')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceFingerprint'])
+          && exists(/databases/$(database)/documents/deviceIdentities/$(request.resource.data.deviceFingerprint))
+          && get(/databases/$(database)/documents/deviceIdentities/$(request.resource.data.deviceFingerprint)).data.parentUid == resource.data.parentUid
+          && get(/databases/$(database)/documents/deviceIdentities/$(request.resource.data.deviceFingerprint)).data.parentCode == resource.data.parentCode
+          && get(/databases/$(database)/documents/deviceIdentities/$(request.resource.data.deviceFingerprint)).data.pairingId == code
+          && get(/databases/$(database)/documents/deviceIdentities/$(request.resource.data.deviceFingerprint)).data.deviceUuid == resource.data.deviceUuid
+        ) || (
           canRecoverDevice(code)
           && resource.data.childUid != request.auth.uid
           && request.resource.data.childUid == request.auth.uid
