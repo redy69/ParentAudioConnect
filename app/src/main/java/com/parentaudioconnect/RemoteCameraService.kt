@@ -193,7 +193,7 @@ class RemoteCameraService : LifecycleService() {
                     updateNotification("Siaga kamera tidak aktif. Buka aplikasi anak dan aktifkan siaga kamera.")
                 }
             }
-            ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan", intent.getStringExtra(EXTRA_SESSION_ID))
+            ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan", intent.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() })
             ACTION_START_CAMERA_AUDIO -> {
                 cameraAudioMicEnabled = true
                 cameraAudioInternalEnabled = false
