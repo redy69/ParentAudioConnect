@@ -404,6 +404,11 @@ export default {
         if (typeof body.requestId !== "string" || !/^[A-Za-z0-9_-]{8,80}$/.test(body.requestId)) {
           return jsonResponse({ error: "Invalid request ID" }, 400);
         }
+        const sessionId = typeof body.sessionId === "string" &&
+          /^[A-Za-z0-9_-]{8,80}$/.test(body.sessionId) ? body.sessionId : "";
+        if (body.sessionId != null && body.sessionId !== "" && !sessionId) {
+          return jsonResponse({ error: "Invalid Camera Live session ID" }, 400);
+        }
         const action = body.action || "start";
         const commands = { start: "CAMERA_START", switch: "CAMERA_SWITCH", stop: "CAMERA_STOP", resolution: "CAMERA_RESOLUTION", audio_start: "CAMERA_AUDIO_START", audio_stop: "CAMERA_AUDIO_STOP", camera_audio_mic_start: "CAMERA_AUDIO_MIC_START", camera_audio_mic_stop: "CAMERA_AUDIO_MIC_STOP", camera_audio_internal_start: "CAMERA_AUDIO_INTERNAL_START", camera_audio_internal_stop: "CAMERA_AUDIO_INTERNAL_STOP", camera_torch_on: "CAMERA_TORCH_ON", camera_torch_off: "CAMERA_TORCH_OFF" };
         const command = commands[action];
@@ -418,7 +423,7 @@ export default {
         }
         const facing = body.facing === "front" ? "front" : "back";
         const resolution = ["240", "360", "480", "540", "720"].includes(String(body.resolution)) ? String(body.resolution) : "720";
-        await sendCameraRequest(env, childFcmToken, code, body.requestId, command, facing, fields.cameraLiveKitServerId?.stringValue || "main", resolution, body.sessionId);
+        await sendCameraRequest(env, childFcmToken, code, body.requestId, command, facing, fields.cameraLiveKitServerId?.stringValue || "main", resolution, sessionId);
         return jsonResponse({ sent: true, requestId: body.requestId, action });
       }
 
