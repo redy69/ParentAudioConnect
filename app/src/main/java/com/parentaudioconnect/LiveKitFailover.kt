@@ -2,6 +2,10 @@ package com.santethp
 
 import io.livekit.android.room.Room
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -53,8 +57,24 @@ object LiveKitFailover {
             val candidateRoom = createRoom()
             try {
                 prepareRoom(candidateRoom)
-                candidateRoom.connect(url = serverUrl, token = token)
+                // Bound each server attempt independently so a dead primary cannot
+                // consume the entire viewer connection window and prevent failover.
+                withTimeout(6_000L) {
+                    candidateRoom.connect(url = serverUrl, token = token)
+                }
                 return LiveKitConnection(candidateRoom, id)
+            } catch (error: TimeoutCancellationException) {
+                // If the parent operation itself was cancelled, preserve that cancellation.
+                currentCoroutineContext().ensureActive()
+                try { candidateRoom.disconnect() } catch (_: Exception) { }
+                try { candidateRoom.release() } catch (_: Exception) { }
+                if (preferred.isNotBlank()) {
+                    throw IllegalStateException(
+                        "Server pasangan $preferred tidak merespons dalam 6 detik.",
+                        error
+                    )
+                }
+                lastError = error
             } catch (error: Exception) {
                 if (error is CancellationException) {
                     try { candidateRoom.disconnect() } catch (_: Exception) { }
