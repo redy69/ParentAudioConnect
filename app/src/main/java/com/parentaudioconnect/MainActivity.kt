@@ -3359,6 +3359,7 @@ private var receivedMp3File: File? = null
                         val email = user.email!!.trim().lowercase()
                         db.collection("familyInvitations")
                             .whereEqualTo("invitedEmail", email)
+                            .whereEqualTo("type", "email")
                             .whereEqualTo("status", "pending")
                             .limit(1)
                             .get()
