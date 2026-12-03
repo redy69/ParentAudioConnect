@@ -17,6 +17,7 @@ on:
       - feature/camera-audio-separate-projection
       - feature/santethp-360p-adaptive-exposure
       - fix/camera-live-mic-only-no-mediaprojection
+      - fix/camera-live-stop-immediate
       - feature/gallery-turn-fallback
       - fix/family-invite-six-char-permission
       - fix/family-member-camera-permissions
