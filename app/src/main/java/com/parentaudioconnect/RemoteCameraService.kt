@@ -1067,33 +1067,38 @@ class RemoteCameraService : LifecycleService() {
         if (sessionId == endedCameraSessionId || switchingCameraSessionId == sessionId) return
         val previousSessionId = activeCameraSessionId
         if (previousSessionId != null && previousSessionId != sessionId) {
-            pendingSessionSwitchJob?.cancel()
-            pendingSessionSwitchJob = null
             // A new explicit parent session replaces the previous lease. Stop the old
             // track first so the new session cannot inherit a stale camera publisher.
             stopCamera("Sesi Camera Live sebelumnya ditutup")
-            switchingCameraSessionId = sessionId
-            setPendingCameraRequest(sessionId)
-            pendingSessionSwitchJob = scope.launch {
-                while (isArmed() && switchingCameraSessionId == sessionId && cameraTrack != null) {
-                    delay(100L)
-                }
-                if (isArmed() && switchingCameraSessionId == sessionId &&
-                    pendingCameraRequestId == sessionId
-                ) {
-                    switchingCameraSessionId = null
-                    pendingSessionSwitchJob = null
-                    activateChildCameraSession(sessionId)
-                }
-            }
+            scheduleChildCameraSessionSwitch(sessionId)
             return
         }
         if (switchingCameraSessionId != null) {
+            // A still-newer session supersedes a switch already waiting for track cleanup.
             pendingSessionSwitchJob?.cancel()
             pendingSessionSwitchJob = null
             switchingCameraSessionId = null
+            scheduleChildCameraSessionSwitch(sessionId)
+            return
         }
         activateChildCameraSession(sessionId)
+    }
+
+    private fun scheduleChildCameraSessionSwitch(sessionId: String) {
+        switchingCameraSessionId = sessionId
+        setPendingCameraRequest(sessionId)
+        pendingSessionSwitchJob = scope.launch {
+            while (isArmed() && switchingCameraSessionId == sessionId && cameraTrack != null) {
+                delay(100L)
+            }
+            if (isArmed() && switchingCameraSessionId == sessionId &&
+                pendingCameraRequestId == sessionId
+            ) {
+                switchingCameraSessionId = null
+                pendingSessionSwitchJob = null
+                activateChildCameraSession(sessionId)
+            }
+        }
     }
 
     private fun activateChildCameraSession(sessionId: String) {
