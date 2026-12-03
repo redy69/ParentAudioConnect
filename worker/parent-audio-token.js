@@ -235,8 +235,9 @@ export default {
       const familyMembership = callerUid && callerUid !== parentUid
         ? await readFamilyMembership(callerUid, body.idToken)
         : null;
-      const isParent = callerUid === parentUid ||
-        (familyMembership?.familyId === parentUid);
+      const isFamilyMember = callerUid !== parentUid &&
+        familyMembership?.familyId === parentUid;
+      const isParent = callerUid === parentUid || isFamilyMember;
       const hasPermission = (permission) =>
         callerUid === parentUid || familyMembership?.permissions?.[permission] === true;
 
@@ -282,14 +283,29 @@ export default {
       }
 
       if (url.pathname === "/select-server") {
-        if (callerUid !== parentUid) return jsonResponse({ error: "Only the parent can select a LiveKit server" }, 403);
         const kind = body.kind === "camera" ? "camera" : body.kind === "audio" ? "audio" : null;
         const serverId = String(body.serverId || "");
         const projects = getLiveKitProjects(env);
         if (!kind || !projects.some(project => project.id === serverId)) {
           return jsonResponse({ error: "Invalid LiveKit server selection" }, 400);
         }
+        if (!hasPermission(kind)) {
+          return jsonResponse({ error: kind === "camera"
+            ? "Camera access is not enabled by the Owner"
+            : "Audio access is not enabled by the Owner" }, 403);
+        }
         const field = kind === "camera" ? "cameraLiveKitServerId" : "audioLiveKitServerId";
+        if (isFamilyMember) {
+          // Members may use the Owner's configured server, but must never change it.
+          const ownerServerId = fields[field]?.stringValue || "main";
+          if (serverId !== ownerServerId) {
+            return jsonResponse({ error: "Family members must use the LiveKit server selected by the Owner" }, 409);
+          }
+          return jsonResponse({ saved: true, inherited: true, kind, serverId: ownerServerId });
+        }
+        if (callerUid !== parentUid) {
+          return jsonResponse({ error: "Only the parent can select a LiveKit server" }, 403);
+        }
         const saved = await fetch(pairingUrl(code) + "?updateMask.fieldPaths=" + field, {
           method: "PATCH",
           headers: { Authorization: "Bearer " + body.idToken, "Content-Type": "application/json" },
@@ -430,17 +446,15 @@ export default {
       }
       if (preferredServerId) {
         const exact = liveKitProjects.filter(project => project.id === preferredServerId);
-        if (isParent) {
-          // The parent tests the preferred project first, then every configured
-          // backup—even if the saved preference is no longer configured. It saves
-          // the server that actually connected before asking the child to join.
+        if (callerUid === parentUid) {
+          // Only the Owner may fail over and persist a different server selection.
           liveKitProjects.sort((a, b) =>
             Number(b.id === preferredServerId) - Number(a.id === preferredServerId)
           );
         } else {
-          // The child must join the exact server selected by the parent.
+          // Child devices and family members must use the exact server selected by the Owner.
           if (exact.length === 0) {
-            return jsonResponse({ error: "Selected LiveKit server is not configured; parent must choose an available server" }, 409);
+            return jsonResponse({ error: "Selected LiveKit server is not configured; the Owner must choose an available server" }, 409);
           }
           liveKitProjects.splice(0, liveKitProjects.length, ...exact);
         }
