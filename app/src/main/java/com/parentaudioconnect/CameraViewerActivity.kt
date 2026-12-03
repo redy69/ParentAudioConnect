@@ -694,7 +694,38 @@ class CameraViewerActivity : Activity() {
     private fun stopCameraAndClose() {
         if (stopping) return
         stopping = true
-        sendCameraCommand("stop", facing, closeAfter = true)
+
+        // Close the parent viewer immediately. The remote stop request must never
+        // hold the UI open while a weak or unavailable network is timing out.
+        val stopRequestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        stopRequestScope.launch {
+            try {
+                val idToken = FirebaseAuth.getInstance().currentUser
+                    ?.getIdToken(false)?.awaitResult()?.token
+                    ?: throw IllegalStateException("Sesi Firebase orang tua tidak tersedia")
+                postJson(
+                    "$WORKER_BASE/request-camera",
+                    JSONObject()
+                        .put("idToken", idToken)
+                        .put("code", code)
+                        .put("requestId", UUID.randomUUID().toString())
+                        .put("action", "stop")
+                        .put("facing", facing)
+                        .put("resolution", selectedResolution),
+                    timeoutMs = 3500
+                )
+            } catch (error: Exception) {
+                android.util.Log.w(
+                    "SantetHP-Camera",
+                    "Remote camera stop request could not be delivered; viewer was already closed",
+                    error
+                )
+            } finally {
+                stopRequestScope.cancel()
+            }
+        }
+
+        finish()
     }
 
     private fun sendCameraCommand(action: String, requestedFacing: String, closeAfter: Boolean, resolution: String? = null) {
@@ -724,12 +755,16 @@ class CameraViewerActivity : Activity() {
         }
     }
 
-    private fun postJson(endpoint: String, body: JSONObject): JSONObject {
+    private fun postJson(
+        endpoint: String,
+        body: JSONObject,
+        timeoutMs: Int = 15000
+    ): JSONObject {
         val connection = URL(endpoint).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
-            connection.connectTimeout = 15000
-            connection.readTimeout = 15000
+            connection.connectTimeout = timeoutMs
+            connection.readTimeout = timeoutMs
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
