@@ -3537,7 +3537,7 @@ private var receivedMp3File: File? = null
         val input = EditText(this).apply {
             hint = "Kode undangan keluarga"
             isSingleLine = true
-            filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+            filters = arrayOf(android.text.InputFilter.LengthFilter(9))
         }
         SantetHpDialogBuilder()
             .setTitle("Masukkan Kode Undangan")
@@ -3552,7 +3552,7 @@ private var receivedMp3File: File? = null
             .also { dialog ->
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val code = input.text.toString().trim().uppercase()
-                    if (code.length != 6 || code.any { it !in characters }) {
+                    if (code.length != 9 || code.any { it !in characters }) {
                         input.error = "Kode undangan tidak valid"
                         return@setOnClickListener
                     }
@@ -3679,7 +3679,7 @@ private var receivedMp3File: File? = null
         val ownerUid = auth.currentUser?.uid ?: return
         val code = buildString {
             val random = SecureRandom()
-            repeat(6) { append(characters[random.nextInt(characters.length)]) }
+            repeat(9) { append(characters[random.nextInt(characters.length)]) }
         }
         val now = System.currentTimeMillis()
         val invitationRef = db.collection("familyInvitations").document(familyHash(code))
