@@ -817,13 +817,7 @@ test("only the invited email can discover an email family invitation", async () 
   await assertSucceeds(getDocs(invitedQuery));
 
   const outsiderDb = testEnv.authenticatedContext("outsider", { email: "outsider@example.com" }).firestore();
-  const outsiderQuery = query(
-    collection(outsiderDb, "familyInvitations"),
-    where("invitedEmail", "==", "outsider@example.com"),
-    where("type", "==", "email"),
-    where("status", "==", "pending")
-  );
-  await assertFails(getDocs(outsiderQuery));
+  await assertFails(getDoc(doc(outsiderDb, "familyInvitations", invitationId)));
 });
 
 test("family invite redemption atomically creates membership and consumes the one-use invite", async () => {
