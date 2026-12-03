@@ -431,6 +431,7 @@ private var receivedMp3File: File? = null
     private var familyRole = ""
     private var familyOwnerUid: String? = null
     private var pendingFamilyMemberLogin = false
+    private var pendingFamilyCodeJoin = false
     private val familyPermissions = mutableMapOf(
         "monitor" to true, "audio" to false, "camera" to false,
         "location" to false, "gallery" to false, "appControl" to false
@@ -718,9 +719,9 @@ private var receivedMp3File: File? = null
             ).apply { setMargins(0, dp(24), 0, dp(12)) }
             visibility = View.GONE
         }
-        parentButton = createButton("G  LOGIN DENGAN GOOGLE\nMasuk sebagai Orang Tua")
+        parentButton = createButton("G  LOGIN DENGAN GOOGLE\nAnggota otomatis jika diundang, selain itu Pemilik")
         childButton = createButton("📱  MASUK SEBAGAI ANAK\nHubungkan ke orang tua")
-        familyMemberButton = createButton("👥  MASUK SEBAGAI ANGGOTA KELUARGA\nGunakan akun Google yang diundang")
+        familyMemberButton = createButton("🔑  GABUNG DENGAN KODE\nMasuk sebagai Anggota keluarga")
         listOf(parentButton, childButton, familyMemberButton).forEach { button ->
             button.textSize = 14f
             button.gravity = Gravity.CENTER
@@ -821,9 +822,17 @@ private var receivedMp3File: File? = null
             visibility = View.GONE
         }
 
-        parentButton.setOnClickListener { pendingFamilyMemberLogin = false; startParentGoogleSignIn() }
+        parentButton.setOnClickListener {
+            pendingFamilyMemberLogin = false
+            pendingFamilyCodeJoin = false
+            startParentGoogleSignIn()
+        }
         childButton.setOnClickListener { enterChildMode() }
-        familyMemberButton.setOnClickListener { promptFamilyMemberEmailLogin() }
+        familyMemberButton.setOnClickListener {
+            pendingFamilyMemberLogin = false
+            pendingFamilyCodeJoin = true
+            startParentGoogleSignIn()
+        }
         startButton.setOnClickListener { showLiveConversationPage() }
         stopButton.setOnClickListener { showLiveConversationPage() }
         sendMp3Button.setOnClickListener { openMp3Picker() }
@@ -1152,8 +1161,8 @@ private var receivedMp3File: File? = null
         rootLayout.addView(childrenContainer)
         parentOnlyViews.add(childrenContainer)
         rootLayout.addView(parentButton)
-        rootLayout.addView(childButton)
         rootLayout.addView(familyMemberButton)
+        rootLayout.addView(childButton)
         val statusHeading = TextView(this).apply {
             text = "STATUS APLIKASI"
             textSize = 11.5f
@@ -3393,6 +3402,7 @@ private var receivedMp3File: File? = null
                     if (signIn.isSuccessful) onParentIdentityAuthenticated()
                     else {
                         pendingFamilyMemberLogin = false
+                        pendingFamilyCodeJoin = false
                         Toast.makeText(this, signIn.exception?.localizedMessage ?: "Login Google gagal", Toast.LENGTH_LONG).show()
                     }
                 }
@@ -3433,49 +3443,50 @@ private var receivedMp3File: File? = null
             showRoleSelection()
             return
         }
-        val memberFlow = pendingFamilyMemberLogin
+        val joinByCode = pendingFamilyCodeJoin
         pendingFamilyMemberLogin = false
+        pendingFamilyCodeJoin = false
         val uid = user.uid
-        db.collection("families").document(uid).get()
-            .addOnSuccessListener { ownerFamily ->
-                if (ownerFamily.exists()) {
-                    activateParentAccount()
+        val email = user.email!!.trim().lowercase()
+        db.collection("familyMembers").document(uid).get()
+            .addOnSuccessListener { membership ->
+                if (membership.exists() && membership.getString("status") == "active") {
+                    activateFamilyMember(membership)
                     return@addOnSuccessListener
                 }
-                db.collection("familyMembers").document(uid).get()
-                    .addOnSuccessListener { membership ->
-                        if (membership.exists() && membership.getString("status") == "active") {
-                            activateFamilyMember(membership)
-                            return@addOnSuccessListener
+                if (joinByCode) {
+                    promptFamilyInviteCode(email)
+                    return@addOnSuccessListener
+                }
+                // Invitation lookup must happen before creating/activating an Owner family.
+                // This also recovers accounts that were previously misclassified as Owner.
+                db.collection("familyInvitations")
+                    .whereEqualTo("invitedEmail", email)
+                    .whereEqualTo("type", "email")
+                    .whereEqualTo("status", "pending")
+                    .limit(1)
+                    .get()
+                    .addOnSuccessListener { invitations ->
+                        val invitation = invitations.documents.firstOrNull()
+                        if (invitation != null) {
+                            redeemFamilyInvitation(invitation.reference, email)
+                        } else {
+                            activateParentAccount()
                         }
-                        val email = user.email!!.trim().lowercase()
-                        db.collection("familyInvitations")
-                            .whereEqualTo("invitedEmail", email)
-                            .whereEqualTo("type", "email")
-                            .whereEqualTo("status", "pending")
-                            .limit(1)
-                            .get()
-                            .addOnSuccessListener { invitations ->
-                                val invitation = invitations.documents.firstOrNull()
-                                if (invitation != null) {
-                                    redeemFamilyInvitation(invitation.reference, email)
-                                } else if (memberFlow) {
-                                    promptFamilyInviteCode(email)
-                                } else {
-                                    activateParentAccount()
-                                }
-                            }
-                            .addOnFailureListener { error ->
-                                Toast.makeText(this, "Gagal memeriksa undangan keluarga: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
-                                if (memberFlow) promptFamilyInviteCode(email) else activateParentAccount()
-                            }
                     }
                     .addOnFailureListener { error ->
-                        Toast.makeText(this, "Gagal memeriksa keanggotaan: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
+                        // Never turn a failed invitation lookup into Owner access.
+                        Toast.makeText(
+                            this,
+                            "Tidak dapat memeriksa undangan. Periksa koneksi atau aturan akses Firebase, lalu coba lagi.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        showRoleSelection()
                     }
             }
             .addOnFailureListener { error ->
-                Toast.makeText(this, "Gagal memeriksa akun keluarga: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Gagal memeriksa keanggotaan: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
+                showRoleSelection()
             }
     }
 
@@ -3537,7 +3548,7 @@ private var receivedMp3File: File? = null
         val input = EditText(this).apply {
             hint = "Kode undangan keluarga"
             isSingleLine = true
-            filters = arrayOf(android.text.InputFilter.LengthFilter(20))
+            filters = arrayOf(android.text.InputFilter.LengthFilter(9))
         }
         SantetHpDialogBuilder()
             .setTitle("Masukkan Kode Undangan")
@@ -3552,7 +3563,7 @@ private var receivedMp3File: File? = null
             .also { dialog ->
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val code = input.text.toString().trim().uppercase()
-                    if (code.length !in 10..20 || code.any { !it.isLetterOrDigit() }) {
+                    if (code.length != 9 || code.any { it !in characters }) {
                         input.error = "Kode undangan tidak valid"
                         return@setOnClickListener
                     }
@@ -3679,7 +3690,7 @@ private var receivedMp3File: File? = null
         val ownerUid = auth.currentUser?.uid ?: return
         val code = buildString {
             val random = SecureRandom()
-            repeat(16) { append(characters[random.nextInt(characters.length)]) }
+            repeat(9) { append(characters[random.nextInt(characters.length)]) }
         }
         val now = System.currentTimeMillis()
         val invitationRef = db.collection("familyInvitations").document(familyHash(code))
@@ -9822,7 +9833,10 @@ override fun onActivityResult(
 
     if (requestCode == GOOGLE_PARENT_LOGIN) {
         if (resultCode == RESULT_OK) finishParentGoogleSignIn(data)
-        else pendingFamilyMemberLogin = false
+        else {
+            pendingFamilyMemberLogin = false
+            pendingFamilyCodeJoin = false
+        }
         return
     }
 

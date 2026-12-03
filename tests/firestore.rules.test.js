@@ -815,9 +815,32 @@ test("only the invited email can discover an email family invitation", async () 
     where("status", "==", "pending")
   );
   await assertSucceeds(getDocs(invitedQuery));
+  // The Android client performs an exact document read inside the redemption
+  // transaction after discovering the invite by email; only that invited email
+  // may read the pending email invitation directly.
+  await assertSucceeds(getDoc(doc(invitedDb, "familyInvitations", invitationId)));
 
   const outsiderDb = testEnv.authenticatedContext("outsider", { email: "outsider@example.com" }).firestore();
   await assertFails(getDoc(doc(outsiderDb, "familyInvitations", invitationId)));
+
+  const wrongEmailDb = testEnv.authenticatedContext("wrong-email-user", {
+    email: "wrong@example.com"
+  }).firestore();
+  await assertFails(getDoc(doc(wrongEmailDb, "familyInvitations", invitationId)));
+
+  const expiredId = "expired-email-invite";
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().doc(`familyInvitations/${expiredId}`).set({
+      familyId: FAMILY_OWNER,
+      ownerUid: FAMILY_OWNER,
+      type: "email",
+      invitedEmail: FAMILY_EMAIL,
+      status: "pending",
+      createdAt: Timestamp.fromMillis(Date.now() - 48 * 60 * 60 * 1000),
+      expiresAt: Timestamp.fromMillis(Date.now() - 60 * 1000)
+    });
+  });
+  await assertFails(getDoc(doc(invitedDb, "familyInvitations", expiredId)));
 });
 
 test("family invite redemption atomically creates membership and consumes the one-use invite", async () => {
