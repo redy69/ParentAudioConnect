@@ -1226,10 +1226,8 @@ class RemoteCameraService : LifecycleService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // A foreground camera service can outlive its Activity when the child task
-        // is swiped away. Disarm it so a later parent retry cannot silently restart
-        // the camera until the child app is opened and standby is enabled again.
-        disarm()
+        // Removing the app task from Recents must not end the child's
+        // foreground camera service or its active parent-controlled session.
         super.onTaskRemoved(rootIntent)
     }
 
