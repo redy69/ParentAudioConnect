@@ -1065,6 +1065,19 @@ class RemoteCameraService : LifecycleService() {
 
     private fun beginChildCameraSession(sessionId: String) {
         if (sessionId == endedCameraSessionId || switchingCameraSessionId == sessionId) return
+
+        // The authenticated LiveKit start signal is the primary camera-start trigger.
+        // Do not depend on the separate FCM command arriving before the camera can start.
+        // Keep duplicate start messages idempotent while still allowing a failed start to retry.
+        if (activeCameraSessionId == sessionId) {
+            lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+            if (cameraTrack == null && cameraStopJob?.isActive != true && room != null) {
+                startCamera(sessionId, pendingCameraFacing)
+            }
+            return
+        }
+
+        setPendingCameraRequest(sessionId)
         val previousSessionId = activeCameraSessionId
         if (previousSessionId != null && previousSessionId != sessionId) {
             // A new explicit parent session replaces the previous lease. Stop the old
