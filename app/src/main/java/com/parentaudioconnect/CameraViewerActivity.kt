@@ -603,7 +603,9 @@ class CameraViewerActivity : Activity() {
         val sessionId = UUID.randomUUID().toString()
         cameraSessionId = sessionId
         lastChildHeartbeatAt = SystemClock.elapsedRealtime()
-        publishParentCameraPresence(activeRoom, "start", sessionId)
+        withTimeout(4000L) {
+            publishParentCameraPresence(activeRoom, "start", sessionId)
+        }
 
         parentHeartbeatJob?.cancel()
         parentHeartbeatJob = scope.launch {
@@ -664,6 +666,7 @@ class CameraViewerActivity : Activity() {
 
     private fun showCameraSessionEnded(message: String) {
         if (isFinishing || isDestroyed) return
+        connectionAttemptJob?.cancel()
         videoReceived = false
         backupPauseHandler.removeCallbacks(connectionTimeout)
         reconnectJob?.cancel()
