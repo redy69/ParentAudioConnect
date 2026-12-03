@@ -753,7 +753,7 @@ class CameraViewerActivity : Activity() {
                     JSONObject()
                         .put("idToken", idToken)
                         .put("code", code)
-                        .put("requestId", requestIdOverride ?: UUID.randomUUID().toString())
+                        .put("requestId", UUID.randomUUID().toString())
                         .put("action", "stop")
                         .put("facing", facing)
                         .put("resolution", selectedResolution),
@@ -783,7 +783,7 @@ class CameraViewerActivity : Activity() {
                     postJson("$WORKER_BASE/request-camera", JSONObject()
                         .put("idToken", idToken)
                         .put("code", code)
-                        .put("requestId", UUID.randomUUID().toString())
+                        .put("requestId", requestIdOverride ?: UUID.randomUUID().toString())
                         .put("action", action)
                         .put("facing", requestedFacing)
                         .put("resolution", resolution ?: selectedResolution))
