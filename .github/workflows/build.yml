@@ -19,6 +19,7 @@ on:
       - feature/gallery-turn-fallback
       - fix/family-invite-six-char-permission
       - fix/family-member-camera-permissions
+      - fix/family-member-inherit-livekit-server
 
 permissions:
   contents: write
