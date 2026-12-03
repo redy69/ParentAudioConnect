@@ -3402,6 +3402,7 @@ private var receivedMp3File: File? = null
                     if (signIn.isSuccessful) onParentIdentityAuthenticated()
                     else {
                         pendingFamilyMemberLogin = false
+                        pendingFamilyCodeJoin = false
                         Toast.makeText(this, signIn.exception?.localizedMessage ?: "Login Google gagal", Toast.LENGTH_LONG).show()
                     }
                 }
@@ -9832,7 +9833,10 @@ override fun onActivityResult(
 
     if (requestCode == GOOGLE_PARENT_LOGIN) {
         if (resultCode == RESULT_OK) finishParentGoogleSignIn(data)
-        else pendingFamilyMemberLogin = false
+        else {
+            pendingFamilyMemberLogin = false
+            pendingFamilyCodeJoin = false
+        }
         return
     }
 
