@@ -3232,6 +3232,451 @@ private var receivedMp3File: File? = null
         }
     }
 
+    private fun familyHash(value: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun onGoogleAccountAuthenticated() {
+        val user = auth.currentUser ?: return
+        if (user.isAnonymous || user.email.isNullOrBlank()) {
+            pendingFamilyMemberLogin = false
+            Toast.makeText(this, "Akun Google tidak memiliki alamat email.", Toast.LENGTH_LONG).show()
+            auth.signOut()
+            showRoleSelection()
+            return
+        }
+        val memberFlow = pendingFamilyMemberLogin
+        pendingFamilyMemberLogin = false
+        val uid = user.uid
+        db.collection("families").document(uid).get()
+            .addOnSuccessListener { ownerFamily ->
+                if (ownerFamily.exists()) {
+                    activateParentAccount()
+                    return@addOnSuccessListener
+                }
+                db.collection("familyMembers").document(uid).get()
+                    .addOnSuccessListener { membership ->
+                        if (membership.exists() && membership.getString("status") == "active") {
+                            activateFamilyMember(membership)
+                            return@addOnSuccessListener
+                        }
+                        val email = user.email!!.trim().lowercase()
+                        db.collection("familyInvitations")
+                            .whereEqualTo("invitedEmail", email)
+                            .whereEqualTo("status", "pending")
+                            .limit(1)
+                            .get()
+                            .addOnSuccessListener { invitations ->
+                                val invitation = invitations.documents.firstOrNull()
+                                if (invitation != null) {
+                                    redeemFamilyInvitation(invitation.reference, email)
+                                } else if (memberFlow) {
+                                    promptFamilyInviteCode(email)
+                                } else {
+                                    activateParentAccount()
+                                }
+                            }
+                            .addOnFailureListener { error ->
+                                Toast.makeText(this, "Gagal memeriksa undangan keluarga: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
+                                if (memberFlow) promptFamilyInviteCode(email) else activateParentAccount()
+                            }
+                    }
+                    .addOnFailureListener { error ->
+                        Toast.makeText(this, "Gagal memeriksa keanggotaan: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
+                    }
+            }
+            .addOnFailureListener { error ->
+                Toast.makeText(this, "Gagal memeriksa akun keluarga: ${error.localizedMessage ?: "koneksi"}", Toast.LENGTH_LONG).show()
+            }
+    }
+
+    private fun activateFamilyMember(membership: DocumentSnapshot) {
+        val user = auth.currentUser ?: return
+        val ownerUid = membership.getString("familyId")
+        if (ownerUid.isNullOrBlank() || membership.getString("status") != "active") {
+            Toast.makeText(this, "Keanggotaan keluarga sudah tidak aktif.", Toast.LENGTH_LONG).show()
+            auth.signOut()
+            showRoleSelection()
+            return
+        }
+        currentRole = "parent"
+        familyRole = "member"
+        familyOwnerUid = ownerUid
+        familyPermissions.clear()
+        familyPermissions.putAll(mapOf(
+            "monitor" to true, "audio" to false, "camera" to false,
+            "location" to false, "gallery" to false, "appControl" to false
+        ))
+        val savedPermissions = membership.get("permissions") as? Map<*, *>
+        savedPermissions?.forEach { (key, value) ->
+            if (key is String && value is Boolean) familyPermissions[key] = value
+        }
+        getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+            .putString("pair_role", "parent")
+            .putString("family_role", "member")
+            .putString("family_owner_uid", ownerUid)
+            .remove("pair_code")
+            .apply()
+        restoreParentChildrenFromFirebase()
+    }
+
+    private fun promptFamilyInviteCode(email: String) {
+        val input = EditText(this).apply {
+            hint = "Kode undangan keluarga"
+            isSingleLine = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(20))
+        }
+        SantetHpDialogBuilder()
+            .setTitle("Masukkan Kode Undangan")
+            .setMessage("Masukkan kode undangan yang diberikan Pemilik. Kode berlaku 24 jam dan hanya dapat digunakan satu kali.")
+            .setView(popupContentCard(input))
+            .setNegativeButton("Batal") { _, _ ->
+                auth.signOut()
+                showRoleSelection()
+            }
+            .setPositiveButton("Gabung", null)
+            .show()
+            .also { dialog ->
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val code = input.text.toString().trim().uppercase()
+                    if (code.length !in 10..20 || code.any { !it.isLetterOrDigit() }) {
+                        input.error = "Kode undangan tidak valid"
+                        return@setOnClickListener
+                    }
+                    val ref = db.collection("familyInvitations").document(familyHash(code))
+                    ref.get().addOnSuccessListener { invitation ->
+                        if (!invitation.exists() || invitation.getString("type") != "code") {
+                            input.error = "Kode undangan tidak ditemukan"
+                            return@addOnSuccessListener
+                        }
+                        dialog.dismiss()
+                        redeemFamilyInvitation(ref, email)
+                    }.addOnFailureListener { error ->
+                        Toast.makeText(this, error.localizedMessage ?: "Gagal memeriksa kode", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+    }
+
+    private fun redeemFamilyInvitation(invitationRef: com.google.firebase.firestore.DocumentReference, email: String) {
+        val user = auth.currentUser ?: return
+        val memberRef = db.collection("familyMembers").document(user.uid)
+        statusText.text = "Memeriksa undangan keluarga..."
+        db.runTransaction { transaction ->
+            val invitation = transaction.get(invitationRef)
+            val existingMember = transaction.get(memberRef)
+            val familyId = invitation.getString("familyId")
+            val type = invitation.getString("type")
+            val invitedEmail = invitation.getString("invitedEmail").orEmpty()
+            val expiry = invitation.getTimestamp("expiresAt")
+            if (!invitation.exists() || invitation.getString("status") != "pending" ||
+                familyId.isNullOrBlank() || expiry == null || expiry.toDate().time <= System.currentTimeMillis() ||
+                (type == "email" && invitedEmail != email) ||
+                (existingMember.exists() && existingMember.getString("status") == "active")
+            ) {
+                return@runTransaction false
+            }
+            transaction.update(invitationRef, mapOf(
+                "status" to "accepted",
+                "usedBy" to user.uid,
+                "usedAt" to Timestamp.now()
+            ))
+            transaction.set(memberRef, mapOf(
+                "familyId" to familyId,
+                "uid" to user.uid,
+                "email" to email,
+                "displayName" to (user.displayName ?: email),
+                "role" to "member",
+                "status" to "active",
+                "invitationId" to invitationRef.id,
+                "permissions" to mapOf(
+                    "monitor" to true, "audio" to false, "camera" to false,
+                    "location" to false, "gallery" to false, "appControl" to false
+                ),
+                "joinedAt" to Timestamp.now()
+            ))
+            true
+        }.addOnSuccessListener { joined ->
+            if (joined) {
+                val fresh = memberRef.get()
+                fresh.addOnSuccessListener { membership -> activateFamilyMember(membership) }
+            } else {
+                Toast.makeText(this, "Undangan sudah digunakan, kedaluwarsa, atau tidak cocok dengan akun ini.", Toast.LENGTH_LONG).show()
+                auth.signOut()
+                showRoleSelection()
+            }
+        }.addOnFailureListener { error ->
+            Toast.makeText(this, "Gagal bergabung: ${error.localizedMessage ?: "aturan akses Firebase"}", Toast.LENGTH_LONG).show()
+            auth.signOut()
+            showRoleSelection()
+        }
+    }
+
+    private fun ensureOwnerFamily(uid: String, onReady: () -> Unit) {
+        val familyRef = db.collection("families").document(uid)
+        val user = auth.currentUser
+        familyRef.set(mapOf(
+            "ownerUid" to uid,
+            "ownerEmail" to (user?.email ?: ""),
+            "updatedAt" to Timestamp.now()
+        ), com.google.firebase.firestore.SetOptions.merge())
+            .addOnSuccessListener {
+                db.collection("parentPairingCodes").whereEqualTo("parentUid", uid).limit(1).get()
+                    .addOnSuccessListener { codes ->
+                        val existing = codes.documents.firstOrNull()
+                        if (existing != null) {
+                            familyRef.set(mapOf("parentCode" to existing.id), com.google.firebase.firestore.SetOptions.merge())
+                                .addOnCompleteListener { onReady() }
+                        } else {
+                            createOwnerParentCodeSilently(uid, familyRef, onReady)
+                        }
+                    }
+                    .addOnFailureListener { onReady() }
+            }
+            .addOnFailureListener { error ->
+                Toast.makeText(this, "Gagal menyiapkan keluarga: ${error.localizedMessage ?: "Firestore"}", Toast.LENGTH_LONG).show()
+                onReady()
+            }
+    }
+
+    private fun createOwnerParentCodeSilently(
+        uid: String,
+        familyRef: com.google.firebase.firestore.DocumentReference,
+        onReady: () -> Unit,
+        attempt: Int = 0
+    ) {
+        if (attempt >= 8) { onReady(); return }
+        val code = generatePermanentParentCode()
+        val ref = db.collection("parentPairingCodes").document(code)
+        db.runTransaction { transaction ->
+            if (transaction.get(ref).exists()) false else {
+                transaction.set(ref, mapOf("parentUid" to uid, "createdAt" to Timestamp.now()))
+                true
+            }
+        }.addOnSuccessListener { created ->
+            if (created) {
+                familyRef.set(mapOf("parentCode" to code), com.google.firebase.firestore.SetOptions.merge())
+                    .addOnCompleteListener { onReady() }
+            } else createOwnerParentCodeSilently(uid, familyRef, onReady, attempt + 1)
+        }.addOnFailureListener { onReady() }
+    }
+
+    private fun createFamilyCodeInvitation() {
+        if (!isFamilyOwner()) return
+        val ownerUid = auth.currentUser?.uid ?: return
+        val code = buildString {
+            val random = SecureRandom()
+            repeat(12) { append(characters[random.nextInt(characters.length)]) }
+        }
+        val now = System.currentTimeMillis()
+        val invitationRef = db.collection("familyInvitations").document(familyHash(code))
+        invitationRef.set(mapOf(
+            "familyId" to ownerUid,
+            "ownerUid" to ownerUid,
+            "type" to "code",
+            "invitedEmail" to "",
+            "status" to "pending",
+            "createdAt" to Timestamp.now(),
+            "expiresAt" to Timestamp(Date(now + 24L * 60L * 60L * 1000L))
+        )).addOnSuccessListener {
+            SantetHpDialogBuilder()
+                .setTitle("Kode Undangan Keluarga")
+                .setMessage("Kode: $code\n\nBerlaku 24 jam dan hanya dapat digunakan satu kali. Berikan kode ini kepada anggota yang akan bergabung.")
+                .setPositiveButton("Selesai", null)
+                .show()
+            renderAccountSettingsHome()
+        }.addOnFailureListener { error ->
+            Toast.makeText(this, "Gagal membuat undangan: ${error.localizedMessage ?: "Firestore"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun createFamilyEmailInvitation(rawEmail: String) {
+        if (!isFamilyOwner()) return
+        val ownerUid = auth.currentUser?.uid ?: return
+        val email = rawEmail.trim().lowercase()
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+            Toast.makeText(this, "Alamat email tidak valid.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val invitationRef = db.collection("familyInvitations").document(java.util.UUID.randomUUID().toString())
+        invitationRef.set(mapOf(
+            "familyId" to ownerUid,
+            "ownerUid" to ownerUid,
+            "type" to "email",
+            "invitedEmail" to email,
+            "status" to "pending",
+            "createdAt" to Timestamp.now(),
+            "expiresAt" to Timestamp(Date(System.currentTimeMillis() + 24L * 60L * 60L * 1000L))
+        )).addOnSuccessListener {
+            SantetHpDialogBuilder()
+                .setTitle("Undangan Email Dibuat")
+                .setMessage("Undangan untuk $email sudah aktif selama 24 jam. Penerima cukup login dengan akun Google yang menggunakan email tersebut. Tidak ada tautan verifikasi atau OTP.")
+                .setPositiveButton("Selesai", null)
+                .show()
+            renderAccountSettingsHome()
+        }.addOnFailureListener { error ->
+            Toast.makeText(this, "Gagal membuat undangan email: ${error.localizedMessage ?: "Firestore"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun promptFamilyEmailInvitation() {
+        val input = EditText(this).apply {
+            hint = "nama@email.com"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            isSingleLine = true
+        }
+        SantetHpDialogBuilder()
+            .setTitle("Undang dengan Email")
+            .setView(popupContentCard(input))
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Buat Undangan", null)
+            .show()
+            .also { dialog ->
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val email = input.text.toString().trim()
+                    if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                        input.error = "Email tidak valid"
+                    } else {
+                        dialog.dismiss()
+                        createFamilyEmailInvitation(email)
+                    }
+                }
+            }
+    }
+
+    private fun showFamilyMemberPermissions(memberUid: String, memberEmail: String) {
+        if (!isFamilyOwner()) return
+        val labels = arrayOf("Pantau perangkat dan status", "Audio Live dan MP3", "Kamera Live", "Lokasi dan Maps", "Galeri", "Kontrol aplikasi")
+        val keys = arrayOf("monitor", "audio", "camera", "location", "gallery", "appControl")
+        db.collection("familyMembers").document(memberUid).get().addOnSuccessListener { member ->
+            val saved = member.get("permissions") as? Map<*, *>
+            val selected = BooleanArray(keys.size) { index -> saved?.get(keys[index]) as? Boolean ?: (index == 0) }
+            SantetHpDialogBuilder()
+                .setTitle("Hak Akses Anggota")
+                .setMultiChoiceItems(labels, selected) { _, which, checked -> selected[which] = checked }
+                .setNegativeButton("Batal", null)
+                .setPositiveButton("Simpan") { _, _ ->
+                    val permissions = keys.indices.associate { keys[it] to selected[it] }
+                    db.collection("familyMembers").document(memberUid)
+                        .update("permissions", permissions, "permissionsUpdatedAt", Timestamp.now())
+                        .addOnSuccessListener {
+                            Toast.makeText(this, "Hak akses $memberEmail diperbarui.", Toast.LENGTH_LONG).show()
+                        }
+                        .addOnFailureListener { error ->
+                            Toast.makeText(this, error.localizedMessage ?: "Gagal menyimpan hak akses", Toast.LENGTH_LONG).show()
+                        }
+                }
+                .show()
+        }
+    }
+
+    private fun removeFamilyMember(memberUid: String, memberEmail: String) {
+        if (!isFamilyOwner()) return
+        SantetHpDialogBuilder()
+            .setTitle("Hapus Anggota Keluarga?")
+            .setMessage("Akses $memberEmail akan dicabut. Perangkat anak yang pernah ditambahkan anggota ini tetap berada dalam keluarga Pemilik dan tidak akan dilepas.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Hapus Anggota") { _, _ ->
+                db.collection("familyMembers").document(memberUid).delete()
+                    .addOnSuccessListener { renderAccountSettingsHome() }
+                    .addOnFailureListener { error ->
+                        Toast.makeText(this, error.localizedMessage ?: "Gagal menghapus anggota", Toast.LENGTH_LONG).show()
+                    }
+            }
+            .show()
+    }
+
+    private fun leaveFamily() {
+        if (!isFamilyMember()) return
+        val uid = auth.currentUser?.uid ?: return
+        SantetHpDialogBuilder()
+            .setTitle("Keluar dari Keluarga?")
+            .setMessage("Akses pemantauan akan dicabut. Perangkat anak yang pernah Anda tambahkan tetap terhubung ke keluarga Pemilik.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Keluar") { _, _ ->
+                db.collection("familyMembers").document(uid).delete()
+                    .addOnSuccessListener { performFamilySignOut() }
+                    .addOnFailureListener { error ->
+                        Toast.makeText(this, error.localizedMessage ?: "Gagal keluar dari keluarga", Toast.LENGTH_LONG).show()
+                    }
+            }
+            .show()
+    }
+
+    private fun confirmFamilySignOut() {
+        SantetHpDialogBuilder()
+            .setTitle("Keluar dari Akun?")
+            .setMessage("Anda akan keluar dari akun ini. Keanggotaan keluarga dan semua perangkat anak tetap tersimpan.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Keluar") { _, _ -> performFamilySignOut() }
+            .show()
+    }
+
+    private fun performFamilySignOut() {
+        parentRosterListener?.remove()
+        parentRosterListener = null
+        childListeners.values.forEach { it.remove() }
+        childListeners.clear()
+        invalidatePendingRoomConnection()
+        activityScope.launch {
+            try {
+                room?.localParticipant?.setMicrophoneEnabled(false)
+                room?.disconnect()
+                room?.release()
+            } catch (_: Exception) { }
+            room = null
+            mp3TransferManager = null
+        }
+        auth.signOut()
+        familyRole = ""
+        familyOwnerUid = null
+        familyPermissions.clear()
+        getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+            .remove("pair_role")
+            .remove("pair_code")
+            .remove("family_role")
+            .remove("family_owner_uid")
+            .remove("selected_child_code")
+            .putString("parent_children", "{}")
+            .apply()
+        childNames.clear()
+        childConnected.clear()
+        childSnapshots.clear()
+        selectedChildCode = null
+        currentRole = ""
+        showRoleSelection()
+        statusText.text = "Anda sudah keluar dari akun."
+    }
+
+    private fun applyFamilyMemberPermissions() {
+        if (!isFamilyMember()) return
+        if (!familyPermissions["audio"].orFalse()) {
+            startButton.visibility = View.GONE
+            stopButton.visibility = View.GONE
+            sendMp3Button.visibility = View.GONE
+        }
+        if (!familyPermissions["camera"].orFalse()) {
+            cameraLiveButton.visibility = View.GONE
+            cameraStandbyButton.visibility = View.GONE
+        }
+        if (!familyPermissions["appControl"].orFalse()) parentAppBlockPanel.visibility = View.GONE
+        if (!familyPermissions["monitor"].orFalse()) {
+            childDeviceStatusText.visibility = View.GONE
+            childAppActivityStatusText.visibility = View.GONE
+            childAudioActivityText.visibility = View.GONE
+        }
+        if (!familyPermissions["gallery"].orFalse()) {
+            rootLayout.findViewWithTag<View>("family_gallery_action")?.visibility = View.GONE
+        }
+        if (!familyPermissions["location"].orFalse()) {
+            rootLayout.findViewWithTag<View>("family_location_action")?.visibility = View.GONE
+        }
+        liveKitTestButton.visibility = View.GONE
+    }
+
+    private fun Boolean?.orFalse(): Boolean = this == true
+
     private fun activateParentAccount() {
         val user = auth.currentUser ?: return
         if (user.isAnonymous) {
