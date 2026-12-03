@@ -485,7 +485,7 @@ class CameraViewerActivity : Activity() {
                     microphoneAudioButton.visibility = if (cameraAudioPermissionGranted) View.VISIBLE else View.GONE
                     internalAudioButton.visibility = if (cameraAudioPermissionGranted) View.VISIBLE else View.GONE
                 }
-                val liveKitConnection = withTimeout(12_000L) {
+                val liveKitConnection = withTimeout(20_000L) {
                     LiveKitFailover.connectWithServer(
                     response = response,
                     createRoom = {
