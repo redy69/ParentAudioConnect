@@ -329,7 +329,6 @@ service cloud.firestore {
       function validNewChildDeviceCreate(code) {
         return signedIn()
           && code.matches('^[A-HJ-NP-Z2-9]{8}$')
-          && request.resource.data.keys().hasOnly(['parentUid', 'childUid', 'deviceUuid', 'parentCode', 'deviceFingerprint', 'createdAt'])
           && request.resource.data.parentUid is string
           && request.resource.data.parentUid != request.auth.uid
           && request.resource.data.childUid == request.auth.uid
@@ -337,10 +336,17 @@ service cloud.firestore {
           && request.resource.data.deviceUuid.size() == 36
           && request.resource.data.parentCode is string
           && request.resource.data.parentCode.matches('^[0-9]{8}$')
-          && request.resource.data.deviceFingerprint is string
-          && request.resource.data.deviceFingerprint.matches('^[a-f0-9]{64}$')
           && request.resource.data.createdAt is timestamp
-          && get(/databases/$(database)/documents/parentPairingCodes/$(request.resource.data.parentCode)).data.parentUid == request.resource.data.parentUid;
+          && get(/databases/$(database)/documents/parentPairingCodes/$(request.resource.data.parentCode)).data.parentUid == request.resource.data.parentUid
+          && (
+            (request.resource.data.keys().hasOnly(['parentUid', 'childUid', 'deviceUuid', 'parentCode', 'deviceFingerprint', 'createdAt'])
+              && request.resource.data.deviceFingerprint is string
+              && request.resource.data.deviceFingerprint.matches('^[a-f0-9]{64}$'))
+            ||
+            (request.resource.data.keys().hasOnly(['parentUid', 'childUid', 'deviceUuid', 'parentCode', 'recoveryHash', 'createdAt'])
+              && request.resource.data.recoveryHash is string
+              && request.resource.data.recoveryHash.matches('^[a-f0-9]{64}$'))
+          );
       }
 
       function canRecoverDevice(code) {
@@ -390,6 +396,14 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/deviceIdentities/$(resource.data.deviceFingerprint)).data.parentCode == resource.data.parentCode
           && get(/databases/$(database)/documents/deviceIdentities/$(resource.data.deviceFingerprint)).data.pairingId == code
           && get(/databases/$(database)/documents/parentPairingCodes/$(resource.data.parentCode)).data.parentUid == resource.data.parentUid
+        ) || (
+          canRecoverDevice(code)
+          && resource.data.childUid != request.auth.uid
+          && request.resource.data.childUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['childUid', 'recoveryProof'])
+          && request.resource.data.parentUid == resource.data.parentUid
+          && request.resource.data.deviceUuid == resource.data.deviceUuid
+          && request.resource.data.recoveryHash == resource.data.recoveryHash
         );
 
       // Parent-controlled settings: schedule and the selected blocked-app list.
