@@ -155,6 +155,14 @@ service cloud.firestore {
           || request.resource.data.appBlockUpdatedAt is timestamp);
     }
 
+    function validFamilyMemberGalleryUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['galleryP2pSessionId'])
+        && (!request.resource.data.keys().hasAny(['galleryP2pSessionId'])
+          || (request.resource.data.galleryP2pSessionId is string
+            && request.resource.data.galleryP2pSessionId.size() <= 64));
+    }
+
     function validChildStatusUpdate() {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       return changed.hasOnly([
@@ -592,6 +600,11 @@ service cloud.firestore {
       allow update: if isActiveFamilyMember(resource.data.parentUid)
         && hasFamilyPermission(resource.data.parentUid, 'appControl')
         && validFamilyMemberSettingsUpdate();
+
+      // Gallery access is separately granted by the Owner; members can only set the session marker.
+      allow update: if isActiveFamilyMember(resource.data.parentUid)
+        && hasFamilyPermission(resource.data.parentUid, 'gallery')
+        && validFamilyMemberGalleryUpdate();
 
       // Child-reported status, opt-ins and activity; no parent identity/settings fields.
       allow update: if isChild() && validChildStatusUpdate();
