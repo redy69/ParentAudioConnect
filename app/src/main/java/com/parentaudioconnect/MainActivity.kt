@@ -405,6 +405,8 @@ private var receivedMp3File: File? = null
 
     private var pairingListener: ListenerRegistration? = null
     private var parentRosterListener: ListenerRegistration? = null
+    private var familyMembershipListener: ListenerRegistration? = null
+    private var familySignOutInProgress = false
     private var latestPairingSnapshot: DocumentSnapshot? = null
     private val childSnapshots = linkedMapOf<String, DocumentSnapshot>()
     private var lastRenderedChildrenSignature: String? = null
@@ -3385,6 +3387,7 @@ private var receivedMp3File: File? = null
 
     private fun activateFamilyMember(membership: DocumentSnapshot) {
         val user = auth.currentUser ?: return
+        familySignOutInProgress = false
         val ownerUid = membership.getString("familyId")
         if (ownerUid.isNullOrBlank() || membership.getString("status") != "active") {
             Toast.makeText(this, "Keanggotaan keluarga sudah tidak aktif.", Toast.LENGTH_LONG).show()
@@ -3410,6 +3413,29 @@ private var receivedMp3File: File? = null
             .putString("family_owner_uid", ownerUid)
             .remove("pair_code")
             .apply()
+        familyMembershipListener?.remove()
+        familyMembershipListener = db.collection("familyMembers").document(user.uid)
+            .addSnapshotListener { latest, error ->
+                if (error != null || familySignOutInProgress) return@addSnapshotListener
+                if (latest == null || !latest.exists() ||
+                    latest.getString("status") != "active" ||
+                    latest.getString("familyId") != ownerUid
+                ) {
+                    Toast.makeText(this, "Akses keluarga telah dicabut oleh Pemilik.", Toast.LENGTH_LONG).show()
+                    performFamilySignOut()
+                    return@addSnapshotListener
+                }
+                familyPermissions.clear()
+                familyPermissions.putAll(mapOf(
+                    "monitor" to true, "audio" to false, "camera" to false,
+                    "location" to false, "gallery" to false, "appControl" to false
+                ))
+                val latestPermissions = latest.get("permissions") as? Map<*, *>
+                latestPermissions?.forEach { (key, value) ->
+                    if (key is String && value is Boolean) familyPermissions[key] = value
+                }
+                if (currentRole == "parent") applyFamilyMemberPermissions()
+            }
         restoreParentChildrenFromFirebase()
     }
 
@@ -3706,7 +3732,11 @@ private var receivedMp3File: File? = null
     }
 
     private fun performFamilySignOut() {
+        if (familySignOutInProgress) return
+        familySignOutInProgress = true
         closeParentAccountSettings()
+        familyMembershipListener?.remove()
+        familyMembershipListener = null
         parentRosterListener?.remove()
         parentRosterListener = null
         childListeners.values.forEach { it.remove() }
@@ -3775,6 +3805,9 @@ private var receivedMp3File: File? = null
 
     private fun activateParentAccount() {
         val user = auth.currentUser ?: return
+        familySignOutInProgress = false
+        familyMembershipListener?.remove()
+        familyMembershipListener = null
         if (user.isAnonymous) {
             Toast.makeText(this, "Login Google belum selesai", Toast.LENGTH_LONG).show()
             return
