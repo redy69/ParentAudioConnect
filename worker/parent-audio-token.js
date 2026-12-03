@@ -180,7 +180,7 @@ async function getFcmAccessToken(env) {
   return { accessToken: result.access_token, projectId: account.project_id };
 }
 
-async function sendCameraRequest(env, fcmToken, code, requestId, command, facing, serverId, resolution) {
+async function sendCameraRequest(env, fcmToken, code, requestId, command, facing, serverId, resolution, sessionId) {
   const credentials = await getFcmAccessToken(env);
   const response = await fetch(
     "https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(credentials.projectId) + "/messages:send",
@@ -193,7 +193,7 @@ async function sendCameraRequest(env, fcmToken, code, requestId, command, facing
       body: JSON.stringify({
         message: {
           token: fcmToken,
-          data: { command, code, requestId, facing, resolution: resolution || "720", serverId: serverId || "main" },
+          data: { command, code, requestId, sessionId: sessionId || "", facing, resolution: resolution || "720", serverId: serverId || "main" },
           android: { priority: "HIGH", ttl: "30s" }
         }
       })
@@ -418,7 +418,7 @@ export default {
         }
         const facing = body.facing === "front" ? "front" : "back";
         const resolution = ["240", "360", "480", "540", "720"].includes(String(body.resolution)) ? String(body.resolution) : "720";
-        await sendCameraRequest(env, childFcmToken, code, body.requestId, command, facing, fields.cameraLiveKitServerId?.stringValue || "main", resolution);
+        await sendCameraRequest(env, childFcmToken, code, body.requestId, command, facing, fields.cameraLiveKitServerId?.stringValue || "main", resolution, body.sessionId);
         return jsonResponse({ sent: true, requestId: body.requestId, action });
       }
 
