@@ -989,35 +989,44 @@ class RemoteCameraService : LifecycleService() {
         val message = CameraLiveSessionProtocol.decode(event.data) ?: return
         val (type, sessionId) = message
         when (type) {
-            "start" -> {
-                if (!isArmed()) return
-                activeCameraSessionId = sessionId
-                lastParentHeartbeatAt = SystemClock.elapsedRealtime()
-                parentPresenceWatchdogJob?.cancel()
-                parentPresenceWatchdogJob = scope.launch {
-                    while (isArmed() && activeCameraSessionId == sessionId) {
-                        delay(1000L)
-                        if (SystemClock.elapsedRealtime() - lastParentHeartbeatAt >= CameraLiveSessionProtocol.TIMEOUT_MS) {
-                            runCatching { publishCameraPresence("ended", sessionId) }
-                            if (activeCameraSessionId == sessionId) {
-                                stopCamera("Sesi Camera Live berakhir • orang tua tidak lagi terhubung")
-                            }
-                            break
-                        }
-                    }
+            "start" -> if (isArmed()) beginChildCameraSession(sessionId)
+            "heartbeat" -> {
+                if (activeCameraSessionId == sessionId) {
+                    lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+                } else if (activeCameraSessionId == null &&
+                    pendingCameraRequestId == sessionId && isArmed()
+                ) {
+                    // FCM may reach the child before its LiveKit room finishes reconnecting.
+                    // The matching parent heartbeat safely completes the session handshake.
+                    beginChildCameraSession(sessionId)
                 }
-                if (pendingCameraRequestId == sessionId && room != null) {
-                    pendingCameraRequestId = null
-                    startCamera(sessionId, pendingCameraFacing)
-                }
-            }
-            "heartbeat" -> if (activeCameraSessionId == sessionId) {
-                lastParentHeartbeatAt = SystemClock.elapsedRealtime()
             }
             "end" -> if (activeCameraSessionId == sessionId) {
                 stopCamera("Sesi Camera Live dihentikan orang tua")
             }
             else -> Unit
+        }
+    }
+
+    private fun beginChildCameraSession(sessionId: String) {
+        activeCameraSessionId = sessionId
+        lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+        parentPresenceWatchdogJob?.cancel()
+        parentPresenceWatchdogJob = scope.launch {
+            while (isArmed() && activeCameraSessionId == sessionId) {
+                delay(1000L)
+                if (SystemClock.elapsedRealtime() - lastParentHeartbeatAt >= CameraLiveSessionProtocol.TIMEOUT_MS) {
+                    runCatching { publishCameraPresence("ended", sessionId) }
+                    if (activeCameraSessionId == sessionId) {
+                        stopCamera("Sesi Camera Live berakhir • orang tua tidak lagi terhubung")
+                    }
+                    break
+                }
+            }
+        }
+        if (pendingCameraRequestId == sessionId && room != null) {
+            pendingCameraRequestId = null
+            startCamera(sessionId, pendingCameraFacing)
         }
     }
 
