@@ -14,6 +14,25 @@ service cloud.firestore {
       return signedIn() && resource.data.childUid == request.auth.uid;
     }
 
+    function isActiveFamilyMember(ownerUid) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/familyMembers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/familyMembers/$(request.auth.uid)).data.familyId == ownerUid
+        && get(/databases/$(database)/documents/familyMembers/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function canAccessFamily(ownerUid) {
+      return signedIn() && (request.auth.uid == ownerUid || isActiveFamilyMember(ownerUid));
+    }
+
+    function hasFamilyPermission(ownerUid, permission) {
+      return signedIn() && (
+        request.auth.uid == ownerUid ||
+        (isActiveFamilyMember(ownerUid)
+          && get(/databases/$(database)/documents/familyMembers/$(request.auth.uid)).data.permissions[permission] == true)
+      );
+    }
+
     function isActiveUnclaimedPairing() {
       return signedIn()
         && resource.data.childUid == null
@@ -280,6 +299,121 @@ service cloud.firestore {
           || request.resource.data.notificationListenerUpdatedAt is timestamp);
     }
 
+    // A family is owned by the Google-authenticated Parent UID. Members are
+    // separate accounts; deleting a membership never changes Child pairings.
+    match /families/{ownerUid} {
+      allow get: if canAccessFamily(ownerUid);
+      allow list: if false;
+      allow create: if signedIn()
+        && ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerEmail', 'parentCode', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerEmail is string;
+      allow update: if signedIn()
+        && ownerUid == request.auth.uid
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerEmail', 'parentCode', 'updatedAt'])
+        && (!request.resource.data.keys().hasAny(['parentCode'])
+          || request.resource.data.parentCode.matches('^[0-9]{8}$'));
+      allow delete: if false;
+    }
+
+    match /familyMembers/{memberUid} {
+      allow get: if signedIn() && (
+        memberUid == request.auth.uid ||
+        resource.data.familyId == request.auth.uid
+      );
+      allow list: if signedIn() && resource.data.familyId == request.auth.uid;
+
+      allow create: if signedIn()
+        && memberUid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.role == 'member'
+        && request.resource.data.status == 'active'
+        && request.resource.data.familyId is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.invitationId is string
+        && request.resource.data.keys().hasOnly([
+          'familyId', 'uid', 'email', 'displayName', 'role', 'status',
+          'invitationId', 'permissions', 'joinedAt'
+        ])
+        && request.resource.data.permissions is map
+        && existsAfter(/databases/$(database)/documents/familyInvitations/$(request.resource.data.invitationId))
+        && getAfter(/databases/$(database)/documents/familyInvitations/$(request.resource.data.invitationId)).data.familyId == request.resource.data.familyId
+        && getAfter(/databases/$(database)/documents/familyInvitations/$(request.resource.data.invitationId)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/familyInvitations/$(request.resource.data.invitationId)).data.usedBy == request.auth.uid;
+
+      allow update: if signedIn()
+        && resource.data.familyId == request.auth.uid
+        && resource.data.status == 'active'
+        && request.resource.data.status == 'active'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['permissions', 'permissionsUpdatedAt'])
+        && request.resource.data.permissions is map
+        && request.resource.data.permissions.keys().hasOnly([
+          'monitor', 'audio', 'camera', 'location', 'gallery', 'appControl'
+        ])
+        && request.resource.data.permissions.monitor is bool
+        && request.resource.data.permissions.audio is bool
+        && request.resource.data.permissions.camera is bool
+        && request.resource.data.permissions.location is bool
+        && request.resource.data.permissions.gallery is bool
+        && request.resource.data.permissions.appControl is bool;
+
+      allow delete: if signedIn() && (
+        memberUid == request.auth.uid ||
+        resource.data.familyId == request.auth.uid
+      );
+    }
+
+    match /familyInvitations/{invitationId} {
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.familyId == request.auth.uid
+        && exists(/databases/$(database)/documents/families/$(request.auth.uid))
+        && request.resource.data.type in ['code', 'email']
+        && request.resource.data.status == 'pending'
+        && request.resource.data.invitedEmail is string
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(1, 'd')
+        && request.resource.data.keys().hasOnly([
+          'familyId', 'ownerUid', 'type', 'invitedEmail', 'status', 'createdAt', 'expiresAt'
+        ])
+        && (request.resource.data.type != 'code' || invitationId.matches('^[a-f0-9]{64}$'))
+        && (request.resource.data.type != 'email' ||
+          request.resource.data.invitedEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'));
+
+      allow get: if signedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        (resource.data.type == 'code'
+          && resource.data.status == 'pending'
+          && resource.data.expiresAt > request.time)
+      );
+
+      allow list: if signedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        (resource.data.type == 'email'
+          && resource.data.status == 'pending'
+          && resource.data.expiresAt > request.time
+          && resource.data.invitedEmail == request.auth.token.email)
+      );
+
+      allow update: if signedIn()
+        && resource.data.status == 'pending'
+        && resource.data.expiresAt > request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'usedBy', 'usedAt'])
+        && request.resource.data.status == 'accepted'
+        && request.resource.data.usedBy == request.auth.uid
+        && request.resource.data.usedAt is timestamp
+        && (resource.data.type == 'code' ||
+          (resource.data.type == 'email' && resource.data.invitedEmail == request.auth.token.email));
+
+      allow delete: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && resource.data.status == 'pending';
+    }
+
     // Permanent eight-digit numeric Parent codes, shared by all child devices of one Parent.
     match /parentPairingCodes/{code} {
       allow create: if signedIn()
@@ -373,9 +507,9 @@ service cloud.firestore {
           && request.resource.data.expiresAt <= request.time + duration.value(5, 'm')
         ) || validNewChildDeviceCreate(code);
 
-      allow get: if isParent() || isChild() || isActiveUnclaimedPairing();
-      // Parents can list only pairing docs belonging to their authenticated UID.
-      allow list: if signedIn() && resource.data.parentUid == request.auth.uid;
+      allow get: if isParent() || isChild() || canAccessFamily(resource.data.parentUid) || isActiveUnclaimedPairing();
+      // Owners and active family members can list the owner's paired Child devices.
+      allow list: if canAccessFamily(resource.data.parentUid);
 
       // Legacy one-time claim plus Android-ID-proven identity restoration.
       allow update: if (
@@ -429,7 +563,7 @@ service cloud.firestore {
       // No photo/video bytes are permitted in this collection.
       function galleryParent(code) {
         return signedIn()
-          && get(/databases/$(database)/documents/pairings/$(code)).data.parentUid == request.auth.uid
+          && hasFamilyPermission(get(/databases/$(database)/documents/pairings/$(code)).data.parentUid, 'gallery')
           && get(/databases/$(database)/documents/pairings/$(code)).data.childUid != null
           && (get(/databases/$(database)/documents/pairings/$(code)).data.gallerySharingEnabled == true
             || get(/databases/$(database)/documents/pairings/$(code)).data.driveBackupEnabled == true
@@ -510,8 +644,9 @@ service cloud.firestore {
           && request.resource.data.text.size() <= 1200
           && request.resource.data.postedAt is timestamp;
 
-        allow read: if signedIn()
-          && get(/databases/$(database)/documents/pairings/$(code)).data.parentUid == request.auth.uid;
+        allow read: if hasFamilyPermission(
+          get(/databases/$(database)/documents/pairings/$(code)).data.parentUid, 'monitor'
+        );
 
         allow delete: if signedIn()
           && (
