@@ -85,6 +85,7 @@ class CameraViewerActivity : Activity() {
     private var stopping = false
     private var microphoneAudioEnabled = false
     private var internalAudioEnabled = false
+    private var cameraAudioPermissionGranted = false
     private var flashEnabled = false
     private lateinit var microphoneAudioButton: Button
     private lateinit var internalAudioButton: Button
@@ -448,7 +449,13 @@ class CameraViewerActivity : Activity() {
                         .put("idToken", idToken).put("code", code))
                 }
                 if (response.optString("role") != "parent") {
-                    throw IllegalStateException("Akun ini bukan orang tua untuk perangkat tersebut")
+                    throw IllegalStateException("Akun ini bukan anggota keluarga untuk perangkat tersebut")
+                }
+                cameraAudioPermissionGranted = response.optJSONObject("permissions")
+                    ?.optBoolean("audio", false) ?: false
+                runOnUiThread {
+                    microphoneAudioButton.visibility = if (cameraAudioPermissionGranted) View.VISIBLE else View.GONE
+                    internalAudioButton.visibility = if (cameraAudioPermissionGranted) View.VISIBLE else View.GONE
                 }
                 val liveKitConnection = LiveKitFailover.connectWithServer(
                     response = response,
@@ -757,6 +764,10 @@ class CameraViewerActivity : Activity() {
     private fun isCameraAudioEnabled(): Boolean = microphoneAudioEnabled || internalAudioEnabled
 
     private fun setCameraAudioSource(internal: Boolean, enabled: Boolean) {
+        if (!cameraAudioPermissionGranted) {
+            Toast.makeText(this, "Izin audio kamera belum diberikan oleh Pemilik.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (internal) internalAudioEnabled = enabled else microphoneAudioEnabled = enabled
         updateCameraAudioControls()
         updateRemoteAudioOutput()
