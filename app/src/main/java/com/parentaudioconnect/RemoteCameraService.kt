@@ -357,11 +357,19 @@ class RemoteCameraService : LifecycleService() {
                         when (event) {
                             is RoomEvent.DataReceived -> handleParentCameraPresence(event)
                             is RoomEvent.Disconnected -> if (isArmed() && room === candidateRoom) {
+                                val lostTrack = cameraTrack
+                                // Turn the torch off while the old track still exposes its camera control.
+                                setCameraTorch(false)
                                 room = null
                                 cameraTrack = null
                                 cameraStopJob?.cancel()
                                 cameraStopJob = null
-                                setCameraTorch(false)
+                                if (lostTrack != null) {
+                                    scope.launch {
+                                        try { candidateRoom.localParticipant.unpublishTrack(lostTrack) } catch (_: Exception) { }
+                                        try { lostTrack.dispose() } catch (_: Exception) { }
+                                    }
+                                }
                                 updateNotification("Koneksi kamera terputus • mencoba menyambungkan kembali…")
                                 // Keep the session lease alive during the 25-second grace period.
                                 // A successful reconnect republishes the active session's camera.
