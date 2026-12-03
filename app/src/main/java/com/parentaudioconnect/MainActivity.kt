@@ -5508,7 +5508,6 @@ private var receivedMp3File: File? = null
             }
         }.addOnSuccessListener { created ->
             if (created) {
-                feedback?.text = "Pendaftaran berhasil. Menyiapkan layar Anak..."
                 getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putString("parent_pairing_code", code).apply()
                 showPermanentParentCode(code)
             } else createPermanentParentCode(uid, attempt + 1)
