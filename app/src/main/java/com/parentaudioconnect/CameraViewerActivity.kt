@@ -266,7 +266,6 @@ class CameraViewerActivity : Activity() {
         val controlParams = LinearLayout.LayoutParams(0, dp(50), 1f)
         controls.addView(switch, LinearLayout.LayoutParams(controlParams).apply { marginEnd = dp(3) })
         controls.addView(microphoneAudioButton, LinearLayout.LayoutParams(controlParams).apply { marginStart = dp(2); marginEnd = dp(2) })
-        controls.addView(internalAudioButton, LinearLayout.LayoutParams(controlParams).apply { marginStart = dp(2); marginEnd = dp(2) })
         controls.addView(stop, LinearLayout.LayoutParams(controlParams).apply { marginStart = dp(3) })
         // Status card removed from the visible Live Camera layout.
         // Match AirDroid's visible portrait video window at 2:3 (width:height).
@@ -761,7 +760,7 @@ class CameraViewerActivity : Activity() {
         }
     }
 
-    private fun isCameraAudioEnabled(): Boolean = microphoneAudioEnabled || internalAudioEnabled
+    private fun isCameraAudioEnabled(): Boolean = microphoneAudioEnabled
 
     private fun setCameraAudioSource(internal: Boolean, enabled: Boolean) {
         if (!cameraAudioPermissionGranted) {
