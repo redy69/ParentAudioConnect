@@ -823,10 +823,7 @@ private var receivedMp3File: File? = null
 
         parentButton.setOnClickListener { pendingFamilyMemberLogin = false; startParentGoogleSignIn() }
         childButton.setOnClickListener { enterChildMode() }
-        familyMemberButton.setOnClickListener {
-            pendingFamilyMemberLogin = true
-            startParentGoogleSignIn()
-        }
+        familyMemberButton.setOnClickListener { promptFamilyMemberEmailLogin() }
         startButton.setOnClickListener { showLiveConversationPage() }
         stopButton.setOnClickListener { showLiveConversationPage() }
         sendMp3Button.setOnClickListener { openMp3Picker() }
@@ -3269,6 +3266,101 @@ private var receivedMp3File: File? = null
         }
     }
 
+    private fun promptFamilyMemberEmailLogin() {
+        pendingFamilyMemberLogin = true
+        val emailInput = EditText(this).apply {
+            hint = "Email undangan"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            isSingleLine = true
+        }
+        val passwordInput = EditText(this).apply {
+            hint = "Kata sandi"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            addView(emailInput, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            addView(passwordInput, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) })
+            addView(TextView(this@MainActivity).apply {
+                text = "Gunakan email yang diundang Pemilik. Akun baru dapat dibuat di sini tanpa tautan verifikasi atau OTP."
+                textSize = 10.5f
+                setTextColor(Color.rgb(93, 117, 101))
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+        val dialog = SantetHpDialogBuilder()
+            .setTitle("Login Anggota Keluarga")
+            .setView(popupContentCard(content))
+            .setNegativeButton("Google", null)
+            .setNeutralButton("Daftar", null)
+            .setPositiveButton("Masuk", null)
+            .show()
+
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val email = emailInput.text.toString().trim().lowercase()
+            val password = passwordInput.text.toString()
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                emailInput.error = "Email tidak valid"
+                return@setOnClickListener
+            }
+            if (password.length < 6) {
+                passwordInput.error = "Kata sandi minimal 6 karakter"
+                return@setOnClickListener
+            }
+            auth.signInWithEmailAndPassword(email, password)
+                .addOnSuccessListener {
+                    dialog.dismiss()
+                    onParentIdentityAuthenticated()
+                }
+                .addOnFailureListener { error ->
+                    val authCode = (error as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
+                    val message = if (authCode == "ERROR_OPERATION_NOT_ALLOWED") {
+                        "Login Email/Kata Sandi belum diaktifkan pada Firebase Authentication. Gunakan tombol Google atau aktifkan provider Email/Password."
+                    } else error.localizedMessage ?: "Login gagal"
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val email = emailInput.text.toString().trim().lowercase()
+            val password = passwordInput.text.toString()
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                emailInput.error = "Email tidak valid"
+                return@setOnClickListener
+            }
+            if (password.length < 6) {
+                passwordInput.error = "Kata sandi minimal 6 karakter"
+                return@setOnClickListener
+            }
+            auth.createUserWithEmailAndPassword(email, password)
+                .addOnSuccessListener {
+                    dialog.dismiss()
+                    onParentIdentityAuthenticated()
+                }
+                .addOnFailureListener { error ->
+                    val authCode = (error as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
+                    val message = when (authCode) {
+                        "ERROR_OPERATION_NOT_ALLOWED" ->
+                            "Provider Email/Password belum diaktifkan pada Firebase Authentication."
+                        "ERROR_EMAIL_ALREADY_IN_USE" ->
+                            "Email sudah terdaftar. Tekan Masuk atau gunakan tombol Google."
+                        else -> error.localizedMessage ?: "Pendaftaran gagal"
+                    }
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+            dialog.dismiss()
+            pendingFamilyMemberLogin = true
+            startParentGoogleSignIn()
+        }
+    }
+
     private fun startParentGoogleSignIn() {
         val webClientIdResource = resources.getIdentifier("default_web_client_id", "string", packageName)
         if (webClientIdResource == 0) {
@@ -3298,7 +3390,7 @@ private var receivedMp3File: File? = null
             val anonymousUser = auth.currentUser?.takeIf { it.isAnonymous }
             val signInAction: () -> Unit = {
                 auth.signInWithCredential(credential).addOnCompleteListener(this) { signIn ->
-                    if (signIn.isSuccessful) onGoogleAccountAuthenticated()
+                    if (signIn.isSuccessful) onParentIdentityAuthenticated()
                     else {
                         pendingFamilyMemberLogin = false
                         Toast.makeText(this, signIn.exception?.localizedMessage ?: "Login Google gagal", Toast.LENGTH_LONG).show()
@@ -3307,7 +3399,7 @@ private var receivedMp3File: File? = null
             }
             if (anonymousUser != null) {
                 anonymousUser.linkWithCredential(credential).addOnCompleteListener(this) { linked ->
-                    if (linked.isSuccessful) onGoogleAccountAuthenticated()
+                    if (linked.isSuccessful) onParentIdentityAuthenticated()
                     else if (linked.exception is com.google.firebase.auth.FirebaseAuthUserCollisionException) {
                         SantetHpDialogBuilder()
                             .setTitle("Akun Google sudah terdaftar")
@@ -3332,7 +3424,7 @@ private var receivedMp3File: File? = null
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
-    private fun onGoogleAccountAuthenticated() {
+    private fun onParentIdentityAuthenticated() {
         val user = auth.currentUser ?: return
         if (user.isAnonymous || user.email.isNullOrBlank()) {
             pendingFamilyMemberLogin = false
