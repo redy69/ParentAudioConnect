@@ -7860,6 +7860,7 @@ private var receivedMp3File: File? = null
                             }
                         }
                         if (currentRole == "parent" &&
+                            pendingPairingCode == null &&
                             rootLayout.findViewWithTag<View>("santethp_maps_page")?.visibility != View.VISIBLE &&
                             rootLayout.findViewWithTag<View>("santethp_brand_header")?.visibility != View.VISIBLE
                         ) {
@@ -7963,7 +7964,10 @@ private var receivedMp3File: File? = null
         val pairingRef = db.collection("pairings").document(pairingId)
         val recoveryRef = db.collection("deviceRecoveries").document(recoveryHash)
         db.runTransaction { transaction ->
-            if (transaction.get(pairingRef).exists() || transaction.get(recoveryRef).exists()) false else {
+            // A freshly generated pairing ID is random. Do not read the absent
+            // pairing document here: Firestore rules intentionally allow only
+            // paired users to read pairing documents, so that read blocks new joins.
+            if (transaction.get(recoveryRef).exists()) false else {
                 transaction.set(pairingRef, mapOf(
                     "parentUid" to parentUid,
                     "childUid" to childUid,
