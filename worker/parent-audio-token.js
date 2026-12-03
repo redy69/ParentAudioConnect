@@ -392,6 +392,14 @@ export default {
         const commands = { start: "CAMERA_START", switch: "CAMERA_SWITCH", stop: "CAMERA_STOP", resolution: "CAMERA_RESOLUTION", audio_start: "CAMERA_AUDIO_START", audio_stop: "CAMERA_AUDIO_STOP", camera_audio_mic_start: "CAMERA_AUDIO_MIC_START", camera_audio_mic_stop: "CAMERA_AUDIO_MIC_STOP", camera_audio_internal_start: "CAMERA_AUDIO_INTERNAL_START", camera_audio_internal_stop: "CAMERA_AUDIO_INTERNAL_STOP", camera_torch_on: "CAMERA_TORCH_ON", camera_torch_off: "CAMERA_TORCH_OFF" };
         const command = commands[action];
         if (!command) return jsonResponse({ error: "Invalid camera action" }, 400);
+        const cameraAudioActions = [
+          "audio_start", "audio_stop",
+          "camera_audio_mic_start", "camera_audio_mic_stop",
+          "camera_audio_internal_start", "camera_audio_internal_stop"
+        ];
+        if (cameraAudioActions.includes(action) && !hasPermission("audio")) {
+          return jsonResponse({ error: "Camera audio access is not enabled by the Owner" }, 403);
+        }
         const facing = body.facing === "front" ? "front" : "back";
         const resolution = ["240", "360", "480", "540", "720"].includes(String(body.resolution)) ? String(body.resolution) : "720";
         await sendCameraRequest(env, childFcmToken, code, body.requestId, command, facing, fields.cameraLiveKitServerId?.stringValue || "main", resolution);
@@ -447,7 +455,9 @@ export default {
         const primary = servers[0];
         return jsonResponse({
           token: primary.token, serverUrl: primary.serverUrl, serverId: primary.id,
-          preferredServerId: requestedServerId, servers, role: isParent ? "parent" : "child", expiresIn: 600
+          preferredServerId: requestedServerId, servers, role: isParent ? "parent" : "child",
+          permissions: { camera: hasPermission("camera"), audio: hasPermission("audio") },
+          expiresIn: 600
         });
       }
 
