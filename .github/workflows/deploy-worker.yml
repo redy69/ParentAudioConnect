@@ -9,6 +9,7 @@ on:
       - feature/device-health-monitoring
       - feature/live-camera-environment-audio
       - feature/camera-audio-separate-projection
+      - feature/santethp-360p-adaptive-exposure
     paths:
       - 'worker/**'
       - '.github/workflows/deploy-worker.yml'
