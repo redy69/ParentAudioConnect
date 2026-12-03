@@ -815,6 +815,10 @@ test("only the invited email can discover an email family invitation", async () 
     where("status", "==", "pending")
   );
   await assertSucceeds(getDocs(invitedQuery));
+  // The Android client performs an exact document read inside the redemption
+  // transaction after discovering the invite by email; only that invited email
+  // may read the pending email invitation directly.
+  await assertSucceeds(getDoc(doc(invitedDb, "familyInvitations", invitationId)));
 
   const outsiderDb = testEnv.authenticatedContext("outsider", { email: "outsider@example.com" }).firestore();
   await assertFails(getDoc(doc(outsiderDb, "familyInvitations", invitationId)));
