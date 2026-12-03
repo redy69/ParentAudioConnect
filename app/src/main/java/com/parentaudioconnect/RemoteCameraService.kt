@@ -117,6 +117,9 @@ class RemoteCameraService : LifecycleService() {
     private var roomEventsJob: Job? = null
     private var reconnectJob: Job? = null
     private var pendingCameraRequestId: String? = null
+    @Volatile private var activeCameraSessionId: String? = null
+    @Volatile private var lastParentHeartbeatAt = 0L
+    private var cameraSessionHeartbeatJob: Job? = null
     private var pendingCameraFacing: String = "front"
     @Volatile private var cameraFacing: String = "front"
     @Volatile private var cameraResolution: String = "360"
@@ -147,6 +150,7 @@ class RemoteCameraService : LifecycleService() {
                 preferredServerId = intent.getStringExtra(EXTRA_SERVER_ID)?.takeIf { it.isNotBlank() }
                 if (isArmed()) {
                     val requestId = intent.getStringExtra(EXTRA_REQUEST_ID)
+                    if (!requestId.isNullOrBlank()) beginCameraSession(requestId)
                     val facing = intent.getStringExtra("facing") ?: "front"
                     if (room != null && preferredServerId != null && activeServerId != preferredServerId) {
                         pendingCameraRequestId = requestId
@@ -176,7 +180,7 @@ class RemoteCameraService : LifecycleService() {
                     updateNotification("Siaga kamera tidak aktif. Buka aplikasi anak dan aktifkan siaga kamera.")
                 }
             }
-            ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan")
+            ACTION_STOP_CAMERA -> endCameraSession("Kamera dihentikan oleh orang tua")
             ACTION_START_CAMERA_AUDIO -> {
                 cameraAudioMicEnabled = true
                 cameraAudioInternalEnabled = false
@@ -348,15 +352,16 @@ class RemoteCameraService : LifecycleService() {
                     roomEventsJob?.cancel()
                     roomEventsJob = scope.launch {
                         candidateRoom.events.collect { event ->
-                            if (event is RoomEvent.Disconnected && isArmed() &&
-                                room === candidateRoom
-                            ) {
-                                room = null
-                                cameraTrack = null
-
-                                updateNotification("Koneksi kamera terputus • mencoba menyambungkan kembali…")
-                                // The retry loop waits for this connection attempt to finish.
-                                scheduleCameraReconnect()
+                            when (event) {
+                                is RoomEvent.DataReceived -> handleCameraSessionData(event)
+                                is RoomEvent.Disconnected -> if (isArmed() && room === candidateRoom) {
+                                    room = null
+                                    cameraTrack = null
+                                    updateNotification("Koneksi kamera terputus • mencoba menyambungkan kembali…")
+                                    // The retry loop waits for this connection attempt to finish.
+                                    scheduleCameraReconnect()
+                                }
+                                else -> Unit
                             }
                         }
                     }
@@ -459,7 +464,7 @@ class RemoteCameraService : LifecycleService() {
                 updateNotification("KAMERA AKTIF • menunggu perintah audio orang tua")
                 if (cameraAudioMicEnabled || cameraAudioInternalEnabled) startCameraAudioOnDemand()
                 delay(MAX_CAMERA_SESSION_MS)
-                stopCamera("Sesi kamera berakhir otomatis setelah 30 menit")
+                endCameraSession("Sesi kamera berakhir otomatis setelah 30 menit")
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -880,6 +885,55 @@ class RemoteCameraService : LifecycleService() {
         }
     }
 
+    private fun beginCameraSession(sessionId: String) {
+        cameraSessionHeartbeatJob?.cancel()
+        activeCameraSessionId = sessionId
+        lastParentHeartbeatAt = android.os.SystemClock.elapsedRealtime()
+        cameraSessionHeartbeatJob = scope.launch {
+            while (activeCameraSessionId == sessionId && isArmed()) {
+                if (android.os.SystemClock.elapsedRealtime() - lastParentHeartbeatAt > 25_000L) {
+                    endCameraSession("Sesi Camera Live berakhir • koneksi orang tua terputus")
+                    break
+                }
+                val activeRoom = room
+                if (activeRoom != null) {
+                    val packet = JSONObject()
+                        .put("type", "heartbeat")
+                        .put("from", "child")
+                        .put("sessionId", sessionId)
+                        .toString().toByteArray(Charsets.UTF_8)
+                    runCatching {
+                        activeRoom.localParticipant.publishData(packet, topic = "camera-session-v1")
+                    }
+                }
+                delay(5_000L)
+            }
+        }
+    }
+
+    private fun handleCameraSessionData(event: RoomEvent.DataReceived) {
+        if (event.topic != "camera-session-v1" || event.participant == null) return
+        val activeId = activeCameraSessionId ?: return
+        try {
+            val packet = JSONObject(event.data.toString(Charsets.UTF_8))
+            if (packet.optString("type") == "heartbeat" &&
+                packet.optString("from") == "parent" &&
+                packet.optString("sessionId") == activeId
+            ) {
+                lastParentHeartbeatAt = android.os.SystemClock.elapsedRealtime()
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun endCameraSession(message: String) {
+        activeCameraSessionId = null
+        lastParentHeartbeatAt = 0L
+        cameraSessionHeartbeatJob?.cancel()
+        cameraSessionHeartbeatJob = null
+        pendingCameraRequestId = null
+        stopCamera(message)
+    }
+
     private fun stopCamera(message: String) {
 
         exposureLockJob?.cancel()
@@ -906,6 +960,10 @@ class RemoteCameraService : LifecycleService() {
     }
 
     private fun disarm() {
+        activeCameraSessionId = null
+        lastParentHeartbeatAt = 0L
+        cameraSessionHeartbeatJob?.cancel()
+        cameraSessionHeartbeatJob = null
         setCameraTorch(false)
         flashStopJob?.cancel()
         flashStopJob = null
@@ -1020,7 +1078,16 @@ class RemoteCameraService : LifecycleService() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        endCameraSession("Sesi Camera Live dihentikan karena aplikasi anak ditutup")
+        disarm()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        activeCameraSessionId = null
+        cameraSessionHeartbeatJob?.cancel()
+        cameraSessionHeartbeatJob = null
         setCameraTorch(false)
         flashStopJob?.cancel()
         flashStopJob = null
