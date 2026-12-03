@@ -126,6 +126,8 @@ class RemoteCameraService : LifecycleService() {
     @Volatile private var lastParentHeartbeatAt: Long = 0L
     private var parentPresenceWatchdogJob: Job? = null
     private var childPresenceHeartbeatJob: Job? = null
+    @Volatile private var switchingCameraSessionId: String? = null
+    private var pendingSessionSwitchJob: Job? = null
     @Volatile private var cameraFacing: String = "front"
     @Volatile private var cameraResolution: String = "360"
     @Volatile private var connecting = false
@@ -936,6 +938,11 @@ class RemoteCameraService : LifecycleService() {
         if (requestedSessionId == null || pendingCameraRequestId == endingSessionId) {
             setPendingCameraRequest(null)
         }
+        if (requestedSessionId == null || requestedSessionId == switchingCameraSessionId) {
+            pendingSessionSwitchJob?.cancel()
+            pendingSessionSwitchJob = null
+            switchingCameraSessionId = null
+        }
         parentPresenceWatchdogJob?.cancel()
         parentPresenceWatchdogJob = null
         childPresenceHeartbeatJob?.cancel()
@@ -982,6 +989,9 @@ class RemoteCameraService : LifecycleService() {
         parentPresenceWatchdogJob = null
         childPresenceHeartbeatJob?.cancel()
         childPresenceHeartbeatJob = null
+        pendingSessionSwitchJob?.cancel()
+        pendingSessionSwitchJob = null
+        switchingCameraSessionId = null
         setCameraTorch(false)
         flashStopJob?.cancel()
         flashStopJob = null
@@ -1046,14 +1056,47 @@ class RemoteCameraService : LifecycleService() {
                     beginChildCameraSession(sessionId)
                 }
             }
-            "end" -> if (activeCameraSessionId == sessionId) {
-                stopCamera("Sesi Camera Live dihentikan orang tua")
+            "end" -> if (activeCameraSessionId == sessionId || switchingCameraSessionId == sessionId) {
+                stopCamera("Sesi Camera Live dihentikan orang tua", sessionId)
             }
             else -> Unit
         }
     }
 
     private fun beginChildCameraSession(sessionId: String) {
+        if (sessionId == endedCameraSessionId || switchingCameraSessionId == sessionId) return
+        val previousSessionId = activeCameraSessionId
+        if (previousSessionId != null && previousSessionId != sessionId) {
+            pendingSessionSwitchJob?.cancel()
+            pendingSessionSwitchJob = null
+            // A new explicit parent session replaces the previous lease. Stop the old
+            // track first so the new session cannot inherit a stale camera publisher.
+            stopCamera("Sesi Camera Live sebelumnya ditutup")
+            switchingCameraSessionId = sessionId
+            setPendingCameraRequest(sessionId)
+            pendingSessionSwitchJob = scope.launch {
+                while (isArmed() && switchingCameraSessionId == sessionId && cameraTrack != null) {
+                    delay(100L)
+                }
+                if (isArmed() && switchingCameraSessionId == sessionId &&
+                    pendingCameraRequestId == sessionId
+                ) {
+                    switchingCameraSessionId = null
+                    pendingSessionSwitchJob = null
+                    activateChildCameraSession(sessionId)
+                }
+            }
+            return
+        }
+        if (switchingCameraSessionId != null) {
+            pendingSessionSwitchJob?.cancel()
+            pendingSessionSwitchJob = null
+            switchingCameraSessionId = null
+        }
+        activateChildCameraSession(sessionId)
+    }
+
+    private fun activateChildCameraSession(sessionId: String) {
         if (sessionId == endedCameraSessionId) return
         activeCameraSessionId = sessionId
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
@@ -1191,6 +1234,9 @@ class RemoteCameraService : LifecycleService() {
         parentPresenceWatchdogJob = null
         childPresenceHeartbeatJob?.cancel()
         childPresenceHeartbeatJob = null
+        pendingSessionSwitchJob?.cancel()
+        pendingSessionSwitchJob = null
+        switchingCameraSessionId = null
         setCameraTorch(false)
         flashStopJob?.cancel()
         flashStopJob = null
