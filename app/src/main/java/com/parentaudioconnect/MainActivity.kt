@@ -5469,16 +5469,6 @@ private var receivedMp3File: File? = null
 
     private fun generateDeviceUuid(): String = java.util.UUID.randomUUID().toString()
 
-    private fun generateRecoveryCode(): String {
-        val random = SecureRandom()
-        return (1..20).map { ('0'.code + random.nextInt(10)).toChar() }.joinToString("")
-    }
-
-    private fun hashRecoveryCode(code: String): String {
-        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(code.toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
-    }
-
     private fun showPermanentParentCode(code: String) {
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
             .putString("pair_role", "parent")
