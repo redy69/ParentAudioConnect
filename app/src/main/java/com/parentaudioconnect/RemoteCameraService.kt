@@ -1048,11 +1048,9 @@ class RemoteCameraService : LifecycleService() {
             "heartbeat" -> {
                 if (activeCameraSessionId == sessionId) {
                     lastParentHeartbeatAt = SystemClock.elapsedRealtime()
-                } else if (activeCameraSessionId == null &&
-                    pendingCameraRequestId == sessionId && isArmed()
-                ) {
-                    // FCM may reach the child before its LiveKit room finishes reconnecting.
-                    // The matching parent heartbeat safely completes the session handshake.
+                } else if (activeCameraSessionId == null && isArmed()) {
+                    // A heartbeat is also proof that the parent session is still live.
+                    // It recovers the start if the first data packet or FCM command was missed.
                     beginChildCameraSession(sessionId)
                 }
             }
