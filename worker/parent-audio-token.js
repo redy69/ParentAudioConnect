@@ -46,12 +46,12 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-async function createLiveKitToken(apiKey, apiSecret, uid, room, canPublish) {
+async function createLiveKitToken(apiKey, apiSecret, uid, room, canPublish, canPublishData = canPublish) {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "HS256", typ: "JWT" };
   const payload = {
     iss: apiKey, sub: uid, iat: now, nbf: now - 5, exp: now + 600,
-    video: { roomJoin: true, room, canPublish, canSubscribe: true, canPublishData: canPublish }
+    video: { roomJoin: true, room, canPublish, canSubscribe: true, canPublishData }
   };
   const unsigned = base64url(encoder.encode(JSON.stringify(header))) + "." +
     base64url(encoder.encode(JSON.stringify(payload)));
@@ -77,12 +77,12 @@ function getLiveKitProjects(env) {
   return projects;
 }
 
-async function createLiveKitCandidates(projects, uid, room, canPublish) {
+async function createLiveKitCandidates(projects, uid, room, canPublish, canPublishData = canPublish) {
   const candidates = [];
   for (const project of projects) {
     try {
       const token = await createLiveKitToken(
-        project.apiKey, project.apiSecret, uid, room, canPublish
+        project.apiKey, project.apiSecret, uid, room, canPublish, canPublishData
       );
       candidates.push({ id: project.id, token, serverUrl: project.url });
     } catch (_) {
@@ -463,8 +463,10 @@ export default {
       if (url.pathname === "/camera-token") {
         if (isParent && !hasPermission("camera")) return jsonResponse({ error: "Camera access is not enabled by the Owner" }, 403);
         const cameraRoom = roomBase + "_camera";
+        // Camera Live parents remain receive-only for audio/video tracks, but
+        // may publish small session-heartbeat data packets to the paired child.
         const servers = await createLiveKitCandidates(
-          liveKitProjects, callerUid, cameraRoom, !isParent
+          liveKitProjects, callerUid, cameraRoom, !isParent, true
         );
         const primary = servers[0];
         return jsonResponse({
