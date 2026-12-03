@@ -33,6 +33,7 @@ import livekit.org.webrtc.RendererCommon
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.VideoTrack
 import io.livekit.android.room.track.RemoteAudioTrack
+import io.livekit.android.room.track.DataPublishReliability
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -380,7 +381,7 @@ class CameraViewerActivity : Activity() {
             connectionOverlay.getChildAt(3).visibility = View.GONE
         }
         backupPauseHandler.removeCallbacks(connectionTimeout)
-        backupPauseHandler.postDelayed(connectionTimeout, 40_000L)
+        backupPauseHandler.postDelayed(connectionTimeout, 27_000L)
     }
 
     private fun showCameraConnectedSuccess() {
@@ -831,7 +832,7 @@ class CameraViewerActivity : Activity() {
                     JSONObject()
                         .put("idToken", idToken)
                         .put("code", code)
-                        .put("requestId", requestId ?: UUID.randomUUID().toString())
+                        .put("requestId", UUID.randomUUID().toString())
                         .put("action", "stop")
                         .put("facing", facing)
                         .put("resolution", selectedResolution),
@@ -867,7 +868,7 @@ class CameraViewerActivity : Activity() {
                     postJson("$WORKER_BASE/request-camera", JSONObject()
                         .put("idToken", idToken)
                         .put("code", code)
-                        .put("requestId", UUID.randomUUID().toString())
+                        .put("requestId", requestId ?: UUID.randomUUID().toString())
                         .put("action", action)
                         .put("facing", requestedFacing)
                         .put("resolution", resolution ?: selectedResolution))
@@ -1045,7 +1046,7 @@ class CameraViewerActivity : Activity() {
         val activeAudioRoom = cameraAudioRoom
         cameraAudioRoom = null
         remoteAudioTracks.clear()
-        connectionRadar.setAnimating(false)
+        if (::connectionRadar.isInitialized) connectionRadar.setAnimating(false)
         try { renderer.release() } catch (_: Exception) { }
         if (activeAudioRoom != null) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -1109,8 +1110,6 @@ private class CameraRadarView(context: android.content.Context) : View(context) 
             cy + kotlin.math.sin(a).toFloat()*r*0.91f, 5f*resources.displayMetrics.density, paint)
         if (animating) postInvalidateDelayed(32L)
     }
-
-    private var animating = false
 
     fun setAnimating(enabled: Boolean) {
         if (animating == enabled) return
