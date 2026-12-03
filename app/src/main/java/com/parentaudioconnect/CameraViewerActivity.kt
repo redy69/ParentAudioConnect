@@ -786,16 +786,21 @@ class CameraViewerActivity : Activity() {
                         .put("requestId", requestIdOverride ?: UUID.randomUUID().toString())
                         .put("action", action)
                         .put("facing", requestedFacing)
-                        .put("resolution", resolution ?: selectedResolution))
+                        .put("resolution", resolution ?: selectedResolution),
+                    timeoutMs = if (action == "start") 6000 else 15000)
                 }
                 status.text = if (action == "resolution") "Mengubah resolusi kamera…" else if (closeAfter) "Perintah menghentikan kamera dikirim" else
                     "Perintah kamera " + (if (requestedFacing == "front") "depan" else "belakang") + " dikirim"
                 if (closeAfter) finish()
             } catch (error: Exception) {
-                stopping = false
-                Toast.makeText(this@CameraViewerActivity,
-                    "Perintah gagal: ${error.localizedMessage ?: "koneksi bermasalah"}",
-                    Toast.LENGTH_LONG).show()
+                if (action == "start" && requestIdOverride != null) {
+                    expireCameraSession(requestIdOverride, "Permintaan kamera ke HP anak gagal dikirim. Periksa jaringan lalu coba lagi.")
+                } else {
+                    stopping = false
+                    Toast.makeText(this@CameraViewerActivity,
+                        "Perintah gagal: ${error.localizedMessage ?: "koneksi bermasalah"}",
+                        Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
