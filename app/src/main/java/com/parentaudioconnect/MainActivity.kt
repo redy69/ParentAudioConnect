@@ -284,6 +284,7 @@ private lateinit var playMp3Button: Button
     private lateinit var adminWhatsAppButton: LinearLayout
     private lateinit var parentButton: Button
     private lateinit var childButton: Button
+    private lateinit var familyMemberButton: Button
     private lateinit var rootLayout: LinearLayout
     private lateinit var childrenContainer: LinearLayout
     private lateinit var actionButtonsRow: LinearLayout
@@ -425,6 +426,16 @@ private var receivedMp3File: File? = null
     private val pendingRoomFailureCallbacks = mutableListOf<(String) -> Unit>()
     private var isMicrophoneActive = false
     private var currentRole = ""
+    private var familyRole = ""
+    private var familyOwnerUid: String? = null
+    private var pendingFamilyMemberLogin = false
+    private val familyPermissions = mutableMapOf(
+        "monitor" to true, "audio" to false, "camera" to false,
+        "location" to false, "gallery" to false, "appControl" to false
+    )
+
+    private fun isFamilyOwner(): Boolean = currentRole == "parent" && familyRole == "owner"
+    private fun isFamilyMember(): Boolean = currentRole == "parent" && familyRole == "member"
 
     private val characters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -707,7 +718,8 @@ private var receivedMp3File: File? = null
         }
         parentButton = createButton("G  LOGIN DENGAN GOOGLE\nMasuk sebagai Orang Tua")
         childButton = createButton("📱  MASUK SEBAGAI ANAK\nHubungkan ke orang tua")
-        listOf(parentButton, childButton).forEach { button ->
+        familyMemberButton = createButton("👥  MASUK SEBAGAI ANGGOTA KELUARGA\nGunakan akun Google yang diundang")
+        listOf(parentButton, childButton, familyMemberButton).forEach { button ->
             button.textSize = 14f
             button.gravity = Gravity.CENTER
             button.setLineSpacing(dp(3).toFloat(), 1f)
@@ -721,6 +733,10 @@ private var receivedMp3File: File? = null
         childButton.background = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(Color.rgb(20, 135, 163), Color.rgb(34, 105, 190))
+        ).apply { cornerRadius = dp(18).toFloat() }
+        familyMemberButton.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.rgb(28, 125, 78), Color.rgb(18, 96, 59))
         ).apply { cornerRadius = dp(18).toFloat() }
         startButton = createActionButton("🎙", "BICARA LIVE", Color.rgb(25, 91, 67))
         stopButton = createActionButton("⏹", "HENTIKAN LIVE", Color.rgb(190, 55, 55))
@@ -803,8 +819,12 @@ private var receivedMp3File: File? = null
             visibility = View.GONE
         }
 
-        parentButton.setOnClickListener { startParentGoogleSignIn() }
+        parentButton.setOnClickListener { pendingFamilyMemberLogin = false; startParentGoogleSignIn() }
         childButton.setOnClickListener { enterChildMode() }
+        familyMemberButton.setOnClickListener {
+            pendingFamilyMemberLogin = true
+            startParentGoogleSignIn()
+        }
         startButton.setOnClickListener { showLiveConversationPage() }
         stopButton.setOnClickListener { showLiveConversationPage() }
         sendMp3Button.setOnClickListener { openMp3Picker() }
@@ -1133,6 +1153,7 @@ private var receivedMp3File: File? = null
         parentOnlyViews.add(childrenContainer)
         rootLayout.addView(parentButton)
         rootLayout.addView(childButton)
+        rootLayout.addView(familyMemberButton)
         val statusHeading = TextView(this).apply {
             text = "STATUS APLIKASI"
             textSize = 11.5f
@@ -1673,6 +1694,7 @@ private var receivedMp3File: File? = null
         actionButtonsRow.visibility = View.GONE
         parentButton.visibility = View.VISIBLE
         childButton.visibility = View.VISIBLE
+        familyMemberButton.visibility = View.VISIBLE
         selectedChildButton.visibility = View.GONE
         connectionStatusText.visibility = View.GONE
         updateInfoText.visibility = View.GONE
@@ -1704,6 +1726,7 @@ private var receivedMp3File: File? = null
         actionButtonsRow.visibility = View.GONE
         parentButton.visibility = View.GONE
         childButton.visibility = View.GONE
+        familyMemberButton.visibility = View.GONE
         selectedChildButton.visibility = View.GONE
         connectionStatusText.visibility = View.GONE
         updateInfoText.visibility = View.GONE
@@ -2250,6 +2273,7 @@ private var receivedMp3File: File? = null
         actionButtonsRow.visibility = View.VISIBLE
         parentButton.visibility = View.GONE
         childButton.visibility = View.GONE
+        familyMemberButton.visibility = View.GONE
         selectedChildButton.visibility = View.VISIBLE
         connectionStatusText.visibility = View.VISIBLE
         updateInfoText.visibility = View.VISIBLE
@@ -2388,6 +2412,7 @@ private var receivedMp3File: File? = null
         actionButtonsRow.visibility = View.GONE
         parentButton.visibility = View.GONE
         childButton.visibility = View.GONE
+        familyMemberButton.visibility = View.GONE
         selectedChildButton.visibility = View.GONE
         codeText.visibility = View.GONE
         childAudioActivityText.visibility = View.GONE
@@ -2793,9 +2818,11 @@ private var receivedMp3File: File? = null
 
         body.addView(accountSectionTitle("PENGELOLAAN PERANGKAT"))
         val actions = accountCard()
-        actions.addView(accountActionRow("Ganti Nama", "Ubah nama tampilan perangkat anak", "UBAH") {
-            promptRenameChild(code)
-        })
+        if (isFamilyOwner()) {
+            actions.addView(accountActionRow("Ganti Nama", "Ubah nama tampilan perangkat anak", "UBAH") {
+                promptRenameChild(code)
+            })
+        }
         actions.addView(accountActionRow("Ganti Avatar", "Pilih salah satu dari enam avatar", "PILIH") {
             showChildAvatarPicker(code)
         }.apply {
@@ -2817,15 +2844,24 @@ private var receivedMp3File: File? = null
         })
         body.addView(actions)
 
-        body.addView(accountSectionTitle("TINDAKAN PERANGKAT"))
-        val danger = accountCard()
-        danger.addView(accountActionRow(
-            "Lepas Perangkat",
-            "Putuskan hubungan perangkat anak dari akun yang terhubung",
-            "LEPAS",
-            destructive = true
-        ) { promptRemoveChild(code) })
-        body.addView(danger)
+        if (isFamilyOwner()) {
+            body.addView(accountSectionTitle("TINDAKAN PERANGKAT"))
+            val danger = accountCard()
+            danger.addView(accountActionRow(
+                "Lepas Perangkat",
+                "Putuskan hubungan perangkat anak dari akun yang terhubung",
+                "LEPAS",
+                destructive = true
+            ) { promptRemoveChild(code) })
+            body.addView(danger)
+        } else {
+            body.addView(TextView(this).apply {
+                text = "Perangkat ini berada dalam keluarga Pemilik. Anggota tidak dapat mengganti nama atau melepaskan perangkat."
+                textSize = 11f
+                setTextColor(Color.rgb(95, 119, 103))
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+            })
+        }
     }
 
     private fun showFeaturePlaceholder(title: String, message: String) {
@@ -3167,13 +3203,16 @@ private var receivedMp3File: File? = null
             val anonymousUser = auth.currentUser?.takeIf { it.isAnonymous }
             val signInAction: () -> Unit = {
                 auth.signInWithCredential(credential).addOnCompleteListener(this) { signIn ->
-                    if (signIn.isSuccessful) activateParentAccount()
-                    else Toast.makeText(this, signIn.exception?.localizedMessage ?: "Login Google gagal", Toast.LENGTH_LONG).show()
+                    if (signIn.isSuccessful) onGoogleAccountAuthenticated()
+                    else {
+                        pendingFamilyMemberLogin = false
+                        Toast.makeText(this, signIn.exception?.localizedMessage ?: "Login Google gagal", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
             if (anonymousUser != null) {
                 anonymousUser.linkWithCredential(credential).addOnCompleteListener(this) { linked ->
-                    if (linked.isSuccessful) activateParentAccount()
+                    if (linked.isSuccessful) onGoogleAccountAuthenticated()
                     else if (linked.exception is com.google.firebase.auth.FirebaseAuthUserCollisionException) {
                         SantetHpDialogBuilder()
                             .setTitle("Akun Google sudah terdaftar")
@@ -3200,15 +3239,19 @@ private var receivedMp3File: File? = null
             return
         }
         currentRole = "parent"
+        familyRole = "owner"
+        familyOwnerUid = user.uid
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
             .putString("pair_role", "parent")
+            .putString("family_role", "owner")
+            .putString("family_owner_uid", user.uid)
             .remove("pair_code")
             .apply()
-        restoreParentChildrenFromFirebase()
+        ensureOwnerFamily(user.uid) { restoreParentChildrenFromFirebase() }
     }
 
     private fun restoreParentChildrenFromFirebase() {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = familyOwnerUid ?: auth.currentUser?.uid ?: return
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
         val localNames = linkedMapOf<String, String>()
         try {
@@ -4491,6 +4534,10 @@ private var receivedMp3File: File? = null
     }
 
     private fun promptRenameChild(code: String) {
+        if (!isFamilyOwner()) {
+            Toast.makeText(this, "Hanya Pemilik yang dapat mengganti nama perangkat anak.", Toast.LENGTH_LONG).show()
+            return
+        }
         val input = EditText(this).apply {
             setText(childNames[code] ?: "Anak")
             setSelection(text.length)
@@ -4515,6 +4562,10 @@ private var receivedMp3File: File? = null
     }
 
     private fun promptRemoveChild(code: String) {
+        if (!isFamilyOwner()) {
+            Toast.makeText(this, "Hanya Pemilik yang dapat melepaskan perangkat anak.", Toast.LENGTH_LONG).show()
+            return
+        }
         val childName = childNames[code] ?: "Anak"
         SantetHpDialogBuilder()
             .setTitle("Lepas Perangkat?")
@@ -5521,7 +5572,7 @@ private var receivedMp3File: File? = null
         codeText.text = code
         pairingInstructionText.text = "Kode Parent permanen. Masukkan kode ini pada setiap HP anak yang ingin dihubungkan."
         statusText.text = "Kode Parent tetap berlaku dan dapat digunakan untuk beberapa perangkat."
-        listenForParentDevices(auth.currentUser?.uid ?: return)
+        listenForParentDevices(familyOwnerUid ?: auth.currentUser?.uid ?: return)
     }
 
     private fun createPermanentParentCode(uid: String, attempt: Int = 0) {
@@ -5538,6 +5589,10 @@ private var receivedMp3File: File? = null
             }
         }.addOnSuccessListener { created ->
             if (created) {
+                db.collection("families").document(uid).set(
+                    mapOf("parentCode" to code, "updatedAt" to Timestamp.now()),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
                 getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putString("parent_pairing_code", code).apply()
                 showPermanentParentCode(code)
             } else createPermanentParentCode(uid, attempt + 1)
@@ -5548,13 +5603,30 @@ private var receivedMp3File: File? = null
     }
 
     private fun createPairingCode() {
-        val uid = auth.currentUser?.uid
+        val uid = familyOwnerUid ?: auth.currentUser?.uid
         if (uid == null) {
             statusText.text = "Firebase belum terhubung!"
             return
         }
         statusText.text = "Memeriksa kode Parent permanen..."
         codeText.text = ""
+        if (isFamilyMember()) {
+            db.collection("families").document(uid).get()
+                .addOnSuccessListener { family ->
+                    val parentCode = family.getString("parentCode")
+                    if (parentCode.isNullOrBlank()) {
+                        statusText.text = "Kode Parent utama belum tersedia. Minta Pemilik membuka menu Tambah Anak."
+                        return@addOnSuccessListener
+                    }
+                    getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                        .putString("parent_pairing_code", parentCode).apply()
+                    showPermanentParentCode(parentCode)
+                }
+                .addOnFailureListener {
+                    Toast.makeText(this, "Gagal membaca keluarga Pemilik.", Toast.LENGTH_LONG).show()
+                }
+            return
+        }
         db.collection("parentPairingCodes").whereEqualTo("parentUid", uid).limit(1).get()
             .addOnSuccessListener { snapshots ->
                 val existing = snapshots.documents.firstOrNull()
@@ -9060,6 +9132,7 @@ override fun onActivityResult(
 
     if (requestCode == GOOGLE_PARENT_LOGIN) {
         if (resultCode == RESULT_OK) finishParentGoogleSignIn(data)
+        else pendingFamilyMemberLogin = false
         return
     }
 
