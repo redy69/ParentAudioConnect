@@ -74,9 +74,13 @@ class CameraLiveChildService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         if (intent == null) {
             if (isArmed()) {
-                // If Android recreates the standby service, do not revive an old
-                // camera session. Only a fresh parent FCM request may start one.
+                // Android may recreate this sticky foreground service after the
+                // app task/process was removed. Re-establish the camera FGS first,
+                // then resume only a session that is still explicitly pending.
+                // CAMERA_STOP clears the persisted pending marker, so an ended
+                // session cannot be revived by this recovery path.
                 arm()
+                if (isArmed()) restorePendingPublisher()
             }
             return if (isArmed()) START_STICKY else START_NOT_STICKY
         }
