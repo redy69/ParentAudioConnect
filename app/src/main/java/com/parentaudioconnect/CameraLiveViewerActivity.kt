@@ -11,7 +11,6 @@ import android.view.MotionEvent
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
@@ -59,19 +58,8 @@ class CameraLiveViewerActivity : Activity() {
     private lateinit var stopButton: Button
     private lateinit var exportButton: Button
     private lateinit var switchButton: Button
-    private lateinit var qualityButton: Button
-    private lateinit var fpsButton: Button
-    private lateinit var focusLockButton: Button
-    private lateinit var aeLockButton: Button
-    private lateinit var autofocusButton: Button
-    private lateinit var whiteBalanceButton: Button
     private var currentFacing = "front"
-    private var selectedResolution = "360"
-    private var selectedFps = 24
-    private var focusLocked = false
-    private var aeLocked = false
-    private var autofocusEnabled = true
-    private var whiteBalanceMode = 0
+    private var selectedResolution = "480"
     private val diagnosticsCreateRequest = 9201
     private val timeout = Handler(Looper.getMainLooper())
     private val videoTimeout = Runnable {
@@ -115,105 +103,6 @@ class CameraLiveViewerActivity : Activity() {
                 } else true
             }
         }
-        val cameraControls = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(3), 0, dp(3))
-        }
-        val profileRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        qualityButton = Button(this).apply {
-            text = "KUALITAS 360p"
-            textSize = 11f
-            setOnClickListener {
-                val choices = listOf("240", "360", "480", "540", "720")
-                selectedResolution = choices[(choices.indexOf(selectedResolution) + 1) % choices.size]
-                text = "KUALITAS " + selectedResolution + "p"
-                sendCameraControl("profile", selectedResolution.toDouble(), selectedFps.toDouble())
-            }
-        }
-        fpsButton = Button(this).apply {
-            text = "FPS 24"
-            textSize = 11f
-            setOnClickListener {
-                selectedFps = when (selectedFps) { 15 -> 24; 24 -> 30; else -> 15 }
-                text = "FPS " + selectedFps
-                sendCameraControl("profile", selectedResolution.toDouble(), selectedFps.toDouble())
-            }
-        }
-        profileRow.addView(qualityButton, LinearLayout.LayoutParams(0, dp(42), 1f))
-        profileRow.addView(fpsButton, LinearLayout.LayoutParams(0, dp(42), 1f))
-        cameraControls.addView(profileRow)
-
-        val zoomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        zoomRow.addView(TextView(this).apply { text = "ZOOM"; textSize = 11f }, LinearLayout.LayoutParams(dp(54), dp(36)))
-        val zoomSeek = SeekBar(this).apply { max = 100; progress = 0 }
-        zoomRow.addView(zoomSeek, LinearLayout.LayoutParams(0, dp(36), 1f))
-        cameraControls.addView(zoomRow)
-        zoomSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                sendCameraControl("zoom", 1.0 + ((seekBar?.progress ?: 0) / 100.0) * 3.0)
-            }
-        })
-
-        val exposureRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        exposureRow.addView(TextView(this).apply { text = "TERANG"; textSize = 11f }, LinearLayout.LayoutParams(dp(54), dp(36)))
-        val exposureSeek = SeekBar(this).apply { max = 12; progress = 6 }
-        exposureRow.addView(exposureSeek, LinearLayout.LayoutParams(0, dp(36), 1f))
-        cameraControls.addView(exposureRow)
-        exposureSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                sendCameraControl("exposure", ((seekBar?.progress ?: 6) - 6).toDouble())
-            }
-        })
-
-        val focusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        focusLockButton = Button(this).apply {
-            text = "KUNCI FOKUS: OFF"
-            textSize = 10f
-            setOnClickListener {
-                focusLocked = !focusLocked
-                text = if (focusLocked) "KUNCI FOKUS: ON" else "KUNCI FOKUS: OFF"
-                sendCameraControl("focus_lock", if (focusLocked) 1.0 else 0.0)
-            }
-        }
-        aeLockButton = Button(this).apply {
-            text = "AE LOCK: OFF"
-            textSize = 10f
-            setOnClickListener {
-                aeLocked = !aeLocked
-                text = if (aeLocked) "AE LOCK: ON" else "AE LOCK: OFF"
-                sendCameraControl("ae_lock", if (aeLocked) 1.0 else 0.0)
-            }
-        }
-        autofocusButton = Button(this).apply {
-            text = "AF AUTO: ON"
-            textSize = 10f
-            setOnClickListener {
-                autofocusEnabled = !autofocusEnabled
-                text = if (autofocusEnabled) "AF AUTO: ON" else "AF AUTO: OFF"
-                sendCameraControl("autofocus", if (autofocusEnabled) 1.0 else 0.0)
-            }
-        }
-        focusRow.addView(focusLockButton, LinearLayout.LayoutParams(0, dp(40), 1f))
-        focusRow.addView(aeLockButton, LinearLayout.LayoutParams(0, dp(40), 1f))
-        focusRow.addView(autofocusButton, LinearLayout.LayoutParams(0, dp(40), 1f))
-        cameraControls.addView(focusRow)
-
-        whiteBalanceButton = Button(this).apply {
-            text = "WHITE BALANCE: AUTO"
-            textSize = 10f
-            setOnClickListener {
-                whiteBalanceMode = (whiteBalanceMode + 1) % 5
-                val names = listOf("AUTO", "DAYLIGHT", "CLOUDY", "INCANDESCENT", "FLUORESCENT")
-                text = "WHITE BALANCE: " + names[whiteBalanceMode]
-                sendCameraControl("white_balance", whiteBalanceMode.toDouble())
-            }
-        }
-        cameraControls.addView(whiteBalanceButton, LinearLayout.LayoutParams(-1, dp(38)))
-
         exportButton = Button(this).apply {
             text = "EKSPOR DIAGNOSTIK (.JSON)"
             setOnClickListener { exportDiagnostics() }
@@ -229,7 +118,6 @@ class CameraLiveViewerActivity : Activity() {
         }
         root.addView(status, LinearLayout.LayoutParams(-1, dp(48)))
         root.addView(video, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(cameraControls, LinearLayout.LayoutParams(-1, dp(200)))
         root.addView(switchButton, LinearLayout.LayoutParams(-1, dp(42)))
         root.addView(exportButton, LinearLayout.LayoutParams(-1, dp(42)))
         root.addView(stopButton, LinearLayout.LayoutParams(-1, dp(48)))
@@ -341,12 +229,6 @@ class CameraLiveViewerActivity : Activity() {
                 }
                 currentFacing = "front"
                 switchButton.isEnabled = true
-                qualityButton.isEnabled = true
-                fpsButton.isEnabled = true
-                focusLockButton.isEnabled = true
-                aeLockButton.isEnabled = true
-                autofocusButton.isEnabled = true
-                whiteBalanceButton.isEnabled = true
                 switchButton.text = "GANTI KE KAMERA BELAKANG"
                 publishLease(connection.room, "start")
                 leaseJob?.cancel()
@@ -447,12 +329,6 @@ class CameraLiveViewerActivity : Activity() {
         if (stopped) { finish(); return }
         stopped = true
         switchButton.isEnabled = false
-        qualityButton.isEnabled = false
-        fpsButton.isEnabled = false
-        focusLockButton.isEnabled = false
-        aeLockButton.isEnabled = false
-        autofocusButton.isEnabled = false
-        whiteBalanceButton.isEnabled = false
         timeout.removeCallbacks(videoTimeout)
         val active = room
         room = null
