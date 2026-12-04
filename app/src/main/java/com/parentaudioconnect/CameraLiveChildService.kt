@@ -276,6 +276,8 @@ class CameraLiveChildService : LifecycleService() {
                 val cameraTrack = participant.createVideoTrack(options = capture)
                 track = cameraTrack
                 cameraTrack.startCapture()
+                runCatching { cameraController?.apply(cameraTrack, "autofocus", 1.0, null, null) }
+                runCatching { cameraController?.apply(cameraTrack, "ae_lock", 0.0, null, null) }
                 check(participant.publishVideoTrack(cameraTrack)) { "LiveKit gagal menerbitkan video" }
                 lastParentHeartbeatAt = SystemClock.elapsedRealtime()
                 leaseWatchdogJob?.cancel()
