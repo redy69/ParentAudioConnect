@@ -430,6 +430,15 @@ export default {
           return jsonResponse({ error: "Invalid Camera Live session ID" }, 400);
         }
         const action = body.action || "start";
+        if (action === "start" && !sessionId) {
+          return jsonResponse({ error: "A new Camera Live session ID is required" }, 400);
+        }
+        if (action === "start" && fields.cameraLiveKitSessionId?.stringValue !== sessionId) {
+          return jsonResponse({ error: "Camera Live session is no longer active; request a new session" }, 409);
+        }
+        if (action === "stop" && fields.cameraLiveKitSessionId?.stringValue !== sessionId) {
+          return jsonResponse({ sent: false, stale: true, action });
+        }
         const commands = { start: "CAMERA_START", switch: "CAMERA_SWITCH", stop: "CAMERA_STOP", resolution: "CAMERA_RESOLUTION", audio_start: "CAMERA_AUDIO_START", audio_stop: "CAMERA_AUDIO_STOP", camera_audio_mic_start: "CAMERA_AUDIO_MIC_START", camera_audio_mic_stop: "CAMERA_AUDIO_MIC_STOP", camera_audio_internal_start: "CAMERA_AUDIO_INTERNAL_START", camera_audio_internal_stop: "CAMERA_AUDIO_INTERNAL_STOP", camera_torch_on: "CAMERA_TORCH_ON", camera_torch_off: "CAMERA_TORCH_OFF" };
         const command = commands[action];
         if (!command) return jsonResponse({ error: "Invalid camera action" }, 400);
@@ -444,7 +453,15 @@ export default {
         const facing = body.facing === "front" ? "front" : "back";
         const resolution = ["240", "360", "480", "540", "720"].includes(String(body.resolution)) ? String(body.resolution) : "720";
         await sendCameraRequest(env, childFcmToken, code, body.requestId, command, facing, fields.cameraLiveKitServerId?.stringValue || "main", resolution, sessionId);
-        return jsonResponse({ sent: true, requestId: body.requestId, action });
+        if (action === "stop") {
+          const cleared = await fetch(pairingUrl(code) + "?updateMask.fieldPaths=cameraLiveKitSessionId", {
+            method: "PATCH",
+            headers: { Authorization: "Bearer " + body.idToken, "Content-Type": "application/json" },
+            body: JSON.stringify({ fields: {} })
+          });
+          if (!cleared.ok) return jsonResponse({ error: "Camera stopped but active session could not be cleared" }, 502);
+        }
+        return jsonResponse({ sent: true, requestId: body.requestId, sessionId, action });
       }
 
       const isCameraTokenRoute = url.pathname === "/camera-token" ||
@@ -491,7 +508,25 @@ export default {
 
       if (url.pathname === "/camera-token") {
         if (isParent && !hasPermission("camera")) return jsonResponse({ error: "Camera access is not enabled by the Owner" }, 403);
-        const cameraRoom = roomBase + "_camera";
+        const cameraSessionId = typeof body.sessionId === "string" &&
+          /^[A-Za-z0-9_-]{8,80}$/.test(body.sessionId) ? body.sessionId : "";
+        if (!cameraSessionId) return jsonResponse({ error: "A valid Camera Live session ID is required" }, 400);
+        if (isParent) {
+          // The Owner establishes the active session before requesting a token.
+          // The paired child can only obtain a token for this exact session.
+          const savedSession = await fetch(pairingUrl(code) + "?updateMask.fieldPaths=cameraLiveKitSessionId", {
+            method: "PATCH",
+            headers: { Authorization: "Bearer " + body.idToken, "Content-Type": "application/json" },
+            body: JSON.stringify({ fields: { cameraLiveKitSessionId: { stringValue: cameraSessionId } } })
+          });
+          if (!savedSession.ok) return jsonResponse({ error: "Could not establish the new Camera Live session" }, 403);
+        } else if (fields.cameraLiveKitSessionId?.stringValue !== cameraSessionId) {
+          return jsonResponse({ error: "This Camera Live session has expired; wait for a new request from the Owner" }, 409);
+        }
+        const sessionDigest = await crypto.subtle.digest("SHA-256", encoder.encode(cameraSessionId));
+        const sessionSuffix = Array.from(new Uint8Array(sessionDigest))
+          .map(byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 32);
+        const cameraRoom = roomBase + "_camera_" + sessionSuffix;
         const servers = await createLiveKitCandidates(
           liveKitProjects, callerUid, cameraRoom, !isParent, true
         );
