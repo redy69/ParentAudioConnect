@@ -2,6 +2,9 @@ name: Build SantetHP APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - prepare/camera-live-per-request-room
   push:
     branches:
       - main
@@ -25,6 +28,8 @@ on:
       - fix/camera-live-mutual-presence-and-fast-connect
       - rebuild/camera-live-from-zero
       - prepare/camera-live-per-request-room
+      - diagnostics/camera-live-export
+      - fix/camera-session-recovery-and-switch
 
 permissions:
   contents: write
@@ -125,8 +130,15 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: SantetHP Build ${{ github.run_number }}
-          files: app/build/outputs/apk/release/app-release.apk
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            ${{ runner.temp }}/SantetHP-build-${{ github.run_number }}-APK.zip
           generate_release_notes: true
+
+      - name: Package APK-only ZIP
+        run: |
+          zip -j "$RUNNER_TEMP/SantetHP-build-${GITHUB_RUN_NUMBER}-APK.zip" app/build/outputs/apk/release/app-release.apk
+          test -s "$RUNNER_TEMP/SantetHP-build-${GITHUB_RUN_NUMBER}-APK.zip"
 
       - name: Package source code ZIP
         run: |
@@ -138,6 +150,12 @@ jobs:
         with:
           name: SantetHP-source
           path: ${{ runner.temp }}/SantetHP-build-${{ github.run_number }}-source.zip
+
+      - name: Upload APK-only ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SantetHP-release-ZIP
+          path: ${{ runner.temp }}/SantetHP-build-${{ github.run_number }}-APK.zip
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

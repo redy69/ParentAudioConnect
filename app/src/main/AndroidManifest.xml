@@ -91,7 +91,13 @@
         <service
             android:name=".CameraLiveChildService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="camera" />
+
+        <receiver
+            android:name=".CameraLiveRecoveryReceiver"
+            android:enabled="true"
+            android:exported="false" />
 
         <activity
             android:name=".CameraLiveViewerActivity"

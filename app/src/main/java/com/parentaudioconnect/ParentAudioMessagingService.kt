@@ -255,10 +255,45 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
                 Log.i(TAG, "Camera Live command delivered: $command")
             } catch (error: Exception) {
                 Log.w(TAG, "Could not deliver Camera Live command: $command", error)
+                if (command == "CAMERA_START") showCameraStandbyRecoveryNotification(
+                    error.localizedMessage ?: "Android membatasi aktivasi kamera dari latar belakang"
+                )
             }
         } else if (command?.startsWith("CAMERA_") == true) {
             Log.i(TAG, "Camera command ignored: pairing mismatch, standby disabled, or unsupported command")
         }
+    }
+
+    private fun showCameraStandbyRecoveryNotification(reason: String) {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CAMERA_RECOVERY_CHANNEL,
+                    "Pemulihan siaga kamera",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Petunjuk saat Android membatasi aktivasi kamera jarak jauh"
+                }
+            )
+        }
+        val openApp = PendingIntent.getActivity(
+            this, CAMERA_RECOVERY_NOTIFICATION_ID,
+            android.content.Intent(this, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val detail = "Android belum mengizinkan layanan kamera berjalan di latar belakang. Buka SantetHP pada HP anggota, aktifkan kembali Siaga Kamera, lalu coba mulai Live Cam lagi. Detail: $reason"
+        val notification = NotificationCompat.Builder(this, CAMERA_RECOVERY_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle("SantetHP • Siaga kamera perlu dibuka ulang")
+            .setContentText("Buka SantetHP di HP anggota untuk mengaktifkan kembali siaga kamera.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setContentIntent(openApp)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        manager.notify(CAMERA_RECOVERY_NOTIFICATION_ID, notification)
     }
 
     private fun showTalkPreparationNotification() {
@@ -331,6 +366,8 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
         private const val SAFE_ZONE_CHANNEL = "santethp_safe_zone_events"
         private const val TALK_CHANNEL = "santethp_talk_setup"
         private const val TALK_NOTIFICATION_ID = 4202
+        private const val CAMERA_RECOVERY_CHANNEL = "santethp_camera_recovery"
+        private const val CAMERA_RECOVERY_NOTIFICATION_ID = 4313
         private const val REGISTER_URL =
             "https://parent-audio-token.yudhis-r15.workers.dev/register-device"
         private val networkExecutor = Executors.newSingleThreadExecutor()

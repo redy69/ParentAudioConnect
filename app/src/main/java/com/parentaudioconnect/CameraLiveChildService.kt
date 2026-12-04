@@ -56,6 +56,9 @@ class CameraLiveChildService : LifecycleService() {
     private var expiryJob: Job? = null
     private var eventsJob: Job? = null
     private var leaseWatchdogJob: Job? = null
+    // A stopped session releases its camera asynchronously. A new parent request
+    // must wait for that release before opening the camera again.
+    @Volatile private var cameraReleaseJob: Job? = null
     @Volatile private var lastParentHeartbeatAt = 0L
     @Volatile private var requestId: String? = null
     @Volatile private var serverId: String? = null
@@ -63,6 +66,7 @@ class CameraLiveChildService : LifecycleService() {
     @Volatile private var resolution = "360"
     @Volatile private var connecting = false
     @Volatile private var publisherSessionId: String? = null
+    @Volatile private var foregroundActive = false
 
     override fun onCreate() { super.onCreate(); createChannel() }
 
@@ -70,19 +74,36 @@ class CameraLiveChildService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         if (intent == null) {
             if (isArmed()) {
-                // If Android recreates the standby service, do not revive an old
-                // camera session. Only a fresh parent FCM request may start one.
+                // Android may recreate this sticky foreground service after the
+                // app task/process was removed. Re-establish the camera FGS first,
+                // then resume only a session that is still explicitly pending.
+                // CAMERA_STOP clears the persisted pending marker, so an ended
+                // session cannot be revived by this recovery path.
                 arm()
+                if (foregroundActive && isArmed()) restorePendingPublisher()
             }
             return if (isArmed()) START_STICKY else START_NOT_STICKY
         }
         when (intent.action) {
-            ACTION_ARM -> arm()
+            ACTION_ARM -> {
+                arm()
+                if (foregroundActive && isArmed()) restorePendingPublisher()
+            }
             ACTION_START -> {
-                // A sticky foreground service can be recreated after Android/OEM
-                // removes the app process from Recents. Re-establish foreground
-                // status before handling a background camera command.
-                if (isArmed()) arm()
+                // The standby service is already a camera foreground service while
+                // armed. Do not call startForeground(camera) again for every FCM:
+                // Android 14+ can reject that redundant background camera promotion
+                // even though the existing foreground service is allowed to receive it.
+                if (isArmed() && !foregroundActive) arm()
+                // A cold FCM delivery may arrive after Android/OEM killed the standby
+                // process. Do not open LiveKit unless the camera foreground service
+                // was successfully re-established. Keep the persisted request pending;
+                // the independent recovery alarm will retry ACTION_ARM and restore it.
+                if (!foregroundActive) {
+                    CameraLiveRecoveryReceiver.schedule(this, 2_000L)
+                    android.util.Log.w("SantetHP-Camera", "Camera START deferred: camera foreground standby is not active.")
+                    return START_STICKY
+                }
                 val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
                 val savedCode = prefs.getString("pair_code", null)
                 if (prefs.getString("pair_role", null) == "child" &&
@@ -128,10 +149,16 @@ class CameraLiveChildService : LifecycleService() {
             val note = notification("Siaga kamera aktif • menunggu permintaan orang tua")
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
             else startForeground(NOTIFICATION_ID, note)
+            foregroundActive = true
             prefs.edit().putBoolean("remote_camera_armed", true).apply()
             update("Siaga kamera aktif • menunggu permintaan orang tua")
-        } catch (_: Exception) {
-            prefs.edit().putBoolean("remote_camera_armed", false).apply()
+        } catch (error: Exception) {
+            foregroundActive = false
+            // A temporary background-FGS restriction must not erase the user's
+            // explicit standby consent. The watchdog can retry after Android allows
+            // the camera foreground service to be restored.
+            CameraLiveRecoveryReceiver.schedule(this, 2_000L)
+            android.util.Log.e("SantetHP-Camera", "Could not restore camera foreground standby; keeping standby armed for retry.", error)
             stopSelf()
         }
     }
@@ -192,6 +219,11 @@ class CameraLiveChildService : LifecycleService() {
         connecting = true
         sessionJob = scope.launch {
             try {
+                // onTaskRemoved()/stopPublisher() detaches the old room immediately,
+                // but CameraX/Camera2 may still be releasing its device on IO.
+                // Wait for that cleanup to finish before creating a new video track.
+                cameraReleaseJob?.join()
+                if (requestId != newSession) return@launch
                 releaseRoom()
                 if (requestId != newSession) return@launch
                 update("Permintaan diterima • menghubungkan kamera…")
@@ -256,6 +288,23 @@ class CameraLiveChildService : LifecycleService() {
                                     if (lease != null && lease.sessionId == requestId) {
                                         when (lease.type) {
                                             "start", "heartbeat" -> lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+                                            "switch" -> {
+                                                lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+                                                val targetFacing = lease.facing
+                                                val activeTrack = track
+                                                if (targetFacing != null && activeTrack != null &&
+                                                    requestId == lease.sessionId && room === activeRoom
+                                                ) {
+                                                    activeTrack.switchCamera(
+                                                        position = if (targetFacing == "front") CameraPosition.FRONT else CameraPosition.BACK
+                                                    )
+                                                    facing = targetFacing
+                                                    update(
+                                                        if (targetFacing == "front") "Kamera depan aktif • siaran berjalan"
+                                                        else "Kamera belakang aktif • siaran berjalan"
+                                                    )
+                                                }
+                                            }
                                             "end" -> stopPublisher()
                                         }
                                     }
@@ -272,7 +321,9 @@ class CameraLiveChildService : LifecycleService() {
                         }
                     }
                 }
-                update("KAMERA AKTIF • siaran langsung ke orang tua")
+                // Publishing a track is not proof that the receiver has rendered frames.
+                // Keep the notification honest until the parent viewer confirms video.
+                update("Kamera dimulai • menunggu video tampil di HP orang tua")
                 expiryJob?.cancel()
                 expiryJob = scope.launch {
                     delay(30 * 60 * 1000L)
@@ -304,10 +355,16 @@ class CameraLiveChildService : LifecycleService() {
         publisherSessionId = null
         connecting = false
         clearPendingPublisher()
-        scope.launch {
-            releaseRoom()
-            // Do not overwrite a newer session's notification if a fresh request
-            // arrives while the previous room is being released.
+
+        // Detach the ended session synchronously. A delayed cleanup must never
+        // release a room that belongs to a newer parent request.
+        eventsJob?.cancel(); eventsJob = null
+        val endedRoom = room
+        val endedTrack = track
+        room = null
+        track = null
+        cameraReleaseJob = scope.launch {
+            releaseRoom(endedRoom, endedTrack)
             if (isArmed() && requestId == null) {
                 update("Siaga kamera aktif • menunggu permintaan orang tua")
             }
@@ -316,8 +373,14 @@ class CameraLiveChildService : LifecycleService() {
 
     private suspend fun releaseRoom() {
         eventsJob?.cancel(); eventsJob = null
-        val oldRoom = room; val oldTrack = track
-        room = null; track = null
+        val oldRoom = room
+        val oldTrack = track
+        room = null
+        track = null
+        releaseRoom(oldRoom, oldTrack)
+    }
+
+    private suspend fun releaseRoom(oldRoom: Room?, oldTrack: LocalVideoTrack?) {
         if (oldRoom != null) {
             if (oldTrack != null) {
                 try { oldRoom.localParticipant.unpublishTrack(oldTrack) } catch (_: Exception) {}
@@ -329,7 +392,9 @@ class CameraLiveChildService : LifecycleService() {
     }
 
     private fun disarm() {
+        CameraLiveRecoveryReceiver.cancel(this)
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putBoolean("remote_camera_armed", false).apply()
+        foregroundActive = false
         requestId = null
         clearPendingPublisher()
         sessionJob?.cancel(); expiryJob?.cancel(); leaseWatchdogJob?.cancel()
@@ -379,12 +444,22 @@ class CameraLiveChildService : LifecycleService() {
     override fun onBind(intent: Intent): IBinder? = super.onBind(intent)
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Removing the child app from Recents ends only the current camera session.
-        // Keep the foreground standby service armed so a later, fresh parent request
-        // can establish a completely new LiveKit room with its own session ID.
-        if (!requestId.isNullOrBlank() || connecting || track != null || room != null) {
-            stopPublisher()
+        // Swiping the app task from Recents is NOT a camera-stop command.
+        // Keep the current LiveKit room and camera track attached to the
+        // foreground service. The session is ended only by the parent's
+        // explicit ACTION_STOP / lease end / normal expiry.
+        if (isArmed() && foregroundActive) {
+            val cameraSessionActive =
+                !requestId.isNullOrBlank() && (connecting || track != null || room != null)
+            update(
+                if (cameraSessionActive) {
+                    "Kamera tetap berjalan • aplikasi anak ditutup dari layar terbaru"
+                } else {
+                    "Siaga kamera aktif • menunggu permintaan orang tua"
+                }
+            )
         }
+        if (isArmed()) CameraLiveRecoveryReceiver.schedule(this, 2_000L)
         super.onTaskRemoved(rootIntent)
     }
 
