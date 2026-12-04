@@ -256,6 +256,23 @@ class CameraLiveChildService : LifecycleService() {
                                     if (lease != null && lease.sessionId == requestId) {
                                         when (lease.type) {
                                             "start", "heartbeat" -> lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+                                            "switch" -> {
+                                                lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+                                                val targetFacing = lease.facing
+                                                val activeTrack = track
+                                                if (targetFacing != null && activeTrack != null &&
+                                                    requestId == lease.sessionId && room === activeRoom
+                                                ) {
+                                                    activeTrack.switchCamera(
+                                                        position = if (targetFacing == "front") CameraPosition.FRONT else CameraPosition.BACK
+                                                    )
+                                                    facing = targetFacing
+                                                    update(
+                                                        if (targetFacing == "front") "Kamera depan aktif • siaran berjalan"
+                                                        else "Kamera belakang aktif • siaran berjalan"
+                                                    )
+                                                }
+                                            }
                                             "end" -> stopPublisher()
                                         }
                                     }
@@ -304,10 +321,16 @@ class CameraLiveChildService : LifecycleService() {
         publisherSessionId = null
         connecting = false
         clearPendingPublisher()
+
+        // Detach the ended session synchronously. A delayed cleanup must never
+        // release a room that belongs to a newer parent request.
+        eventsJob?.cancel(); eventsJob = null
+        val endedRoom = room
+        val endedTrack = track
+        room = null
+        track = null
         scope.launch {
-            releaseRoom()
-            // Do not overwrite a newer session's notification if a fresh request
-            // arrives while the previous room is being released.
+            releaseRoom(endedRoom, endedTrack)
             if (isArmed() && requestId == null) {
                 update("Siaga kamera aktif • menunggu permintaan orang tua")
             }
@@ -316,8 +339,14 @@ class CameraLiveChildService : LifecycleService() {
 
     private suspend fun releaseRoom() {
         eventsJob?.cancel(); eventsJob = null
-        val oldRoom = room; val oldTrack = track
-        room = null; track = null
+        val oldRoom = room
+        val oldTrack = track
+        room = null
+        track = null
+        releaseRoom(oldRoom, oldTrack)
+    }
+
+    private suspend fun releaseRoom(oldRoom: Room?, oldTrack: LocalVideoTrack?) {
         if (oldRoom != null) {
             if (oldTrack != null) {
                 try { oldRoom.localParticipant.unpublishTrack(oldTrack) } catch (_: Exception) {}
