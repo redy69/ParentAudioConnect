@@ -61,18 +61,39 @@ async function createLiveKitToken(apiKey, apiSecret, uid, room, canPublish, canP
   return unsigned + "." + base64url(new Uint8Array(signature));
 }
 
+function addLiveKitProject(projects, id, key, secret, url) {
+  if (typeof key === "string" && key && typeof secret === "string" && secret &&
+      typeof url === "string" && /^wss:\/\/[a-z0-9.-]+$/i.test(url)) {
+    projects.push({ id, apiKey: key, apiSecret: secret, url });
+  }
+}
+
+// Existing Audio Live keeps its established, unnumbered/backup variable names.
 function getLiveKitProjects(env) {
   const projects = [];
-  const add = (id, key, secret, url) => {
-    if (typeof key === "string" && key && typeof secret === "string" && secret &&
-        typeof url === "string" && /^wss:\/\/[a-z0-9.-]+$/i.test(url)) {
-      projects.push({ id, apiKey: key, apiSecret: secret, url });
-    }
-  };
-  add("main", env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, env.LIVEKIT_URL);
+  addLiveKitProject(projects, "main", env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, env.LIVEKIT_URL);
   for (let i = 2; i <= 5; i++) {
-    add("backup-" + i, env["LIVEKIT_BACKUP_" + i + "_API_KEY"],
+    addLiveKitProject(projects, "backup-" + i, env["LIVEKIT_BACKUP_" + i + "_API_KEY"],
       env["LIVEKIT_BACKUP_" + i + "_API_SECRET"], env["LIVEKIT_BACKUP_" + i + "_URL"]);
+  }
+  return projects;
+}
+
+// Camera Live uses the numbered server credentials configured for the camera
+// fleet (LIVEKIT_1_KEY/SECRET/URL ... LIVEKIT_5_KEY/SECRET/URL). Accept the
+// API_KEY/API_SECRET spelling too, then fall back to the legacy names so older
+// deployments remain compatible. Keep this mapping separate from Audio Live.
+function getCameraLiveKitProjects(env) {
+  const projects = [];
+  addLiveKitProject(projects, "main",
+    env.LIVEKIT_1_KEY || env.LIVEKIT_1_API_KEY || env.LIVEKIT_API_KEY,
+    env.LIVEKIT_1_SECRET || env.LIVEKIT_1_API_SECRET || env.LIVEKIT_API_SECRET,
+    env.LIVEKIT_1_URL || env.LIVEKIT_URL);
+  for (let i = 2; i <= 5; i++) {
+    addLiveKitProject(projects, "backup-" + i,
+      env["LIVEKIT_" + i + "_KEY"] || env["LIVEKIT_" + i + "_API_KEY"] || env["LIVEKIT_BACKUP_" + i + "_API_KEY"],
+      env["LIVEKIT_" + i + "_SECRET"] || env["LIVEKIT_" + i + "_API_SECRET"] || env["LIVEKIT_BACKUP_" + i + "_API_SECRET"],
+      env["LIVEKIT_" + i + "_URL"] || env["LIVEKIT_BACKUP_" + i + "_URL"]);
   }
   return projects;
 }
@@ -285,7 +306,9 @@ export default {
       if (url.pathname === "/select-server") {
         const kind = body.kind === "camera" ? "camera" : body.kind === "audio" ? "audio" : null;
         const serverId = String(body.serverId || "");
-        const projects = getLiveKitProjects(env);
+        const projects = kind === "camera"
+          ? getCameraLiveKitProjects(env)
+          : getLiveKitProjects(env);
         if (!kind || !projects.some(project => project.id === serverId)) {
           return jsonResponse({ error: "Invalid LiveKit server selection" }, 400);
         }
@@ -427,7 +450,11 @@ export default {
         return jsonResponse({ sent: true, requestId: body.requestId, action });
       }
 
-      const liveKitProjects = getLiveKitProjects(env);
+      const isCameraTokenRoute = url.pathname === "/camera-token" ||
+        url.pathname === "/camera-audio-token";
+      const liveKitProjects = isCameraTokenRoute
+        ? getCameraLiveKitProjects(env)
+        : getLiveKitProjects(env);
       if (liveKitProjects.length === 0) {
         return jsonResponse({ error: "No LiveKit server is configured" }, 500);
       }
