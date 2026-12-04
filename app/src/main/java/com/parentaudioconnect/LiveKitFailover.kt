@@ -17,9 +17,10 @@ data class LiveKitConnection(
 )
 
 /**
- * Connects using the server order returned by the Worker. When a paired server is
- * explicitly supplied, only that server is attempted so the two devices cannot
- * silently land in different LiveKit projects.
+ * Connects using the server order returned by the Worker. Child devices remain
+ * pinned to the Owner's selected server. The Owner's camera viewer may try the
+ * remaining candidates because it persists the successful choice before notifying
+ * the child, keeping both devices on the same LiveKit project.
  */
 object LiveKitFailover {
     suspend fun connect(
@@ -31,7 +32,8 @@ object LiveKitFailover {
     suspend fun connectWithServer(
         response: JSONObject,
         createRoom: () -> Room,
-        prepareRoom: (Room) -> Unit = {}
+        prepareRoom: (Room) -> Unit = {},
+        allowFallbackWhenPreferred: Boolean = false
     ): LiveKitConnection {
         val candidates = response.optJSONArray("servers") ?: JSONArray().apply {
             put(JSONObject()
@@ -47,7 +49,7 @@ object LiveKitFailover {
         for (index in 0 until candidates.length()) {
             val candidate = candidates.optJSONObject(index) ?: continue
             val id = candidate.optString("id")
-            if (preferred.isNotBlank() && id != preferred) continue
+            if (preferred.isNotBlank() && !allowFallbackWhenPreferred && id != preferred) continue
             val token = candidate.optString("token")
             val serverUrl = candidate.optString("serverUrl")
             if (token.isBlank() || serverUrl.isBlank()) {
@@ -74,9 +76,9 @@ object LiveKitFailover {
                 }
                 // If the parent operation itself was cancelled, preserve that cancellation.
                 currentCoroutineContext().ensureActive()
-                if (preferred.isNotBlank()) {
+                if (preferred.isNotBlank() && !allowFallbackWhenPreferred) {
                     throw IllegalStateException(
-                        "Server pasangan $preferred tidak merespons dalam 6 detik.",
+                        "Server pasangan $preferred tidak merespons dalam 8 detik.",
                         error
                     )
                 }
@@ -93,7 +95,7 @@ object LiveKitFailover {
                     try { candidateRoom.disconnect() } catch (_: Exception) { }
                     try { candidateRoom.release() } catch (_: Exception) { }
                 }
-                if (preferred.isNotBlank()) {
+                if (preferred.isNotBlank() && !allowFallbackWhenPreferred) {
                     throw IllegalStateException(
                         "Server pasangan $preferred gagal dihubungi; menunggu pilihan server baru.",
                         error
@@ -104,9 +106,9 @@ object LiveKitFailover {
         }
 
         throw IllegalStateException(
-            if (preferred.isNotBlank()) "Server pasangan $preferred tidak tersedia. Detail: ${lastError?.javaClass?.simpleName}: ${lastError?.localizedMessage ?: "tidak ada respons"}"
-            else "Semua server LiveKit gagal dihubungi. Dicoba: ${attempted.joinToString()}. Dilewati: ${skipped.joinToString().ifBlank { "-" }}. Penyebab terakhir: ${lastError?.javaClass?.simpleName}: ${lastError?.localizedMessage ?: "tidak ada respons"}",
-            if (preferred.isNotBlank()) null else lastError
+            if (preferred.isNotBlank() && !allowFallbackWhenPreferred) "Server pasangan $preferred tidak tersedia. Detail: ${lastError?.javaClass?.simpleName}: ${lastError?.localizedMessage ?: "tidak ada respons"}"
+            else "Semua server LiveKit gagal dihubungi. Pilihan awal: ${preferred.ifBlank { "-" }}. Dicoba: ${attempted.joinToString()}. Dilewati: ${skipped.joinToString().ifBlank { "-" }}. Penyebab terakhir: ${lastError?.javaClass?.simpleName}: ${lastError?.localizedMessage ?: "tidak ada respons"}",
+            if (preferred.isNotBlank() && !allowFallbackWhenPreferred) null else lastError
         )
     }
 }
