@@ -337,7 +337,7 @@ class CameraLiveViewerActivity : Activity() {
                     postJson("$WORKER/request-camera", JSONObject()
                         .put("idToken", idToken).put("code", code)
                         .put("requestId", requestId).put("sessionId", requestId)
-                        .put("action", "start").put("facing", "front").put("resolution", selectedResolution).put("fps", selectedFps))
+                        .put("action", "start").put("facing", "front").put("resolution", selectedResolution))
                 }
                 currentFacing = "front"
                 switchButton.isEnabled = true
