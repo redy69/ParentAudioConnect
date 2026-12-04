@@ -64,7 +64,11 @@ class CameraLiveChildService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent == null && isArmed()) arm()\n        when (intent?.action) {
+        if (intent == null) {
+            if (isArmed()) arm()
+            return if (isArmed()) START_STICKY else START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_ARM -> arm()
             ACTION_START -> {
                 val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
@@ -85,7 +89,7 @@ class CameraLiveChildService : LifecycleService() {
                 intent.getStringExtra(EXTRA_REQUEST_ID) == requestId) stopPublisher()
             ACTION_DISARM -> disarm()
         }
-        return START_NOT_STICKY
+        return if (isArmed()) START_STICKY else START_NOT_STICKY
     }
 
     private fun arm() {
@@ -113,7 +117,8 @@ class CameraLiveChildService : LifecycleService() {
         sessionJob = scope.launch {
             try {
                 update("Permintaan diterima • menghubungkan kamera…")
-                val auth = FirebaseAuth.getInstance()\n                val user = auth.currentUser ?: auth.signInAnonymously().await().user ?: error("Sesi anggota tidak tersedia")
+                val auth = FirebaseAuth.getInstance()
+                val user = auth.currentUser ?: auth.signInAnonymously().await().user ?: error("Sesi anggota tidak tersedia")
                 val idToken = user.getIdToken(false).await().token ?: error("Token akun kosong")
                 val response = postJson("$WORKER/camera-token", JSONObject()
                     .put("idToken", idToken).put("code", code).put("preferredServerId", serverId ?: "main"))
