@@ -161,7 +161,9 @@ class CameraLiveChildService : LifecycleService() {
                 val user = auth.currentUser ?: auth.signInAnonymously().await().user ?: error("Sesi anggota tidak tersedia")
                 val idToken = user.getIdToken(false).await().token ?: error("Token akun kosong")
                 val response = postJson("$WORKER/camera-token", JSONObject()
-                    .put("idToken", idToken).put("code", code).put("preferredServerId", serverId ?: "main"))
+                    .put("idToken", idToken).put("code", code)
+                    .put("preferredServerId", serverId ?: "main")
+                    .put("sessionId", requestId ?: error("ID sesi kamera tidak tersedia")))
                 check(response.optString("role") == "child") { "Server tidak mengenali perangkat sebagai anggota" }
                 val connection = LiveKitFailover.connectWithServer(response, {
                     LiveKit.create(appContext = applicationContext, overrides = LiveKitOverrides(
