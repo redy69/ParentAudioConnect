@@ -6,12 +6,15 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.widget.ScrollView
 import android.widget.TextView
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
@@ -65,6 +68,20 @@ class CameraLiveViewerActivity : Activity() {
     private lateinit var aeLockButton: Button
     private lateinit var autofocusButton: Button
     private lateinit var whiteBalanceButton: Button
+    private lateinit var adaptiveExposureButton: Button
+    private lateinit var objectTrackingButton: Button
+    private lateinit var exposureSeek: SeekBar
+    private lateinit var exposureLabel: TextView
+    private lateinit var trackingOverlay: CameraTrackingOverlay
+    private lateinit var objectTracker: CameraObjectTracker
+    private var exposureMinIndex = -6
+    private var exposureMaxIndex = 6
+    private var adaptiveExposureEnabled = true
+    private var objectTrackingEnabled = false
+    private var selectedObjectTrackingId: Int? = null
+    private var lastTrackingFocusAt = 0L
+    private var lastTrackingFocusX = -1f
+    private var lastTrackingFocusY = -1f
     private var currentFacing = "front"
     private var selectedResolution = "360"
     private var selectedFps = 24
@@ -101,16 +118,55 @@ class CameraLiveViewerActivity : Activity() {
             setPadding(dp(8), dp(12), dp(8), dp(12))
         }
         renderer = SurfaceViewRenderer(this)
+        trackingOverlay = CameraTrackingOverlay(this)
+        objectTracker = CameraObjectTracker(
+            onObjects = { found ->
+                runOnUiThread {
+                    trackingOverlay.updateObjects(found)
+                    val selected = selectedObjectTrackingId
+                    if (objectTrackingEnabled && selected != null) {
+                        val target = found.firstOrNull { it.trackingId == selected }
+                        if (target != null) {
+                            val now = SystemClock.elapsedRealtime()
+                            val dx = kotlin.math.abs(target.centerX - lastTrackingFocusX)
+                            val dy = kotlin.math.abs(target.centerY - lastTrackingFocusY)
+                            if (now - lastTrackingFocusAt >= 550L && (dx + dy) >= 0.025f) {
+                                lastTrackingFocusAt = now
+                                lastTrackingFocusX = target.centerX
+                                lastTrackingFocusY = target.centerY
+                                sendCameraControl("focus_lock", 1.0, x = target.centerX.toDouble(), y = target.centerY.toDouble())
+                            }
+                        }
+                    }
+                }
+            },
+            onError = { message ->
+                runOnUiThread { if (objectTrackingEnabled) status.text = "Object Tracking: $message" }
+            }
+        )
         val video = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(renderer, FrameLayout.LayoutParams(-1, -1))
+            addView(trackingOverlay, FrameLayout.LayoutParams(-1, -1))
             setOnTouchListener { view, event ->
                 if (event.action == MotionEvent.ACTION_UP && room != null && view.width > 0 && view.height > 0) {
-                    sendCameraControl(
-                        "focus_lock", 1.0,
-                        x = (event.x / view.width).toDouble().coerceIn(0.0, 1.0),
-                        y = (event.y / view.height).toDouble().coerceIn(0.0, 1.0)
-                    )
+                    val nx = (event.x / view.width).toDouble().coerceIn(0.0, 1.0)
+                    val ny = (event.y / view.height).toDouble().coerceIn(0.0, 1.0)
+                    if (objectTrackingEnabled) {
+                        val selected = trackingOverlay.selectAt(event.x, event.y)
+                        if (selected != null) {
+                            selectedObjectTrackingId = selected.trackingId
+                            lastTrackingFocusX = selected.centerX
+                            lastTrackingFocusY = selected.centerY
+                            lastTrackingFocusAt = SystemClock.elapsedRealtime()
+                            status.text = "Objek dipilih • fokus mengikuti objek"
+                            sendCameraControl("focus_lock", 1.0, x = selected.centerX.toDouble(), y = selected.centerY.toDouble())
+                        } else {
+                            status.text = "Arahkan dan sentuh salah satu kotak objek"
+                        }
+                    } else {
+                        sendCameraControl("focus_lock", 1.0, x = nx, y = ny)
+                    }
                     true
                 } else true
             }
@@ -157,15 +213,16 @@ class CameraLiveViewerActivity : Activity() {
         })
 
         val exposureRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        exposureRow.addView(TextView(this).apply { text = "TERANG"; textSize = 11f }, LinearLayout.LayoutParams(dp(54), dp(36)))
-        val exposureSeek = SeekBar(this).apply { max = 12; progress = 6 }
+        exposureLabel = TextView(this).apply { text = "☀ EXPOSURE"; textSize = 11f }
+        exposureRow.addView(exposureLabel, LinearLayout.LayoutParams(dp(100), dp(36)))
+        exposureSeek = SeekBar(this).apply { max = 12; progress = 6 }
         exposureRow.addView(exposureSeek, LinearLayout.LayoutParams(0, dp(36), 1f))
         cameraControls.addView(exposureRow)
         exposureSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                sendCameraControl("exposure", ((seekBar?.progress ?: 6) - 6).toDouble())
+                sendCameraControl("exposure", (exposureMinIndex + (seekBar?.progress ?: 0)).toDouble())
             }
         })
 
@@ -214,6 +271,39 @@ class CameraLiveViewerActivity : Activity() {
         }
         cameraControls.addView(whiteBalanceButton, LinearLayout.LayoutParams(-1, dp(38)))
 
+        adaptiveExposureButton = Button(this).apply {
+            text = "☀ ADAPTIVE EXPOSURE: ON"
+            textSize = 11f
+            setOnClickListener {
+                adaptiveExposureEnabled = !adaptiveExposureEnabled
+                text = if (adaptiveExposureEnabled) "☀ ADAPTIVE EXPOSURE: ON" else "☀ ADAPTIVE EXPOSURE: HOLD"
+                sendCameraControl("adaptive_exposure", if (adaptiveExposureEnabled) 1.0 else 0.0)
+            }
+        }
+        cameraControls.addView(adaptiveExposureButton, LinearLayout.LayoutParams(-1, dp(38)))
+
+        objectTrackingButton = Button(this).apply {
+            text = "◎ OBJECT TRACKING: OFF"
+            textSize = 11f
+            setOnClickListener {
+                objectTrackingEnabled = !objectTrackingEnabled
+                selectedObjectTrackingId = null
+                trackingOverlay.clearSelection()
+                objectTracker.setEnabled(objectTrackingEnabled)
+                val track = activeVideoTrack
+                if (objectTrackingEnabled) {
+                    track?.addRenderer(objectTracker)
+                    text = "◎ OBJECT TRACKING: PILIH OBJEK"
+                    status.text = "Object Tracking aktif • sentuh objek pada gambar"
+                } else {
+                    track?.removeRenderer(objectTracker)
+                    text = "◎ OBJECT TRACKING: OFF"
+                    status.text = "Object Tracking dimatikan"
+                }
+            }
+        }
+        cameraControls.addView(objectTrackingButton, LinearLayout.LayoutParams(-1, dp(38)))
+
         exportButton = Button(this).apply {
             text = "EKSPOR DIAGNOSTIK (.JSON)"
             setOnClickListener { exportDiagnostics() }
@@ -229,7 +319,22 @@ class CameraLiveViewerActivity : Activity() {
         }
         root.addView(status, LinearLayout.LayoutParams(-1, dp(48)))
         root.addView(video, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(cameraControls, LinearLayout.LayoutParams(-1, dp(200)))
+        val settingsScroll = ScrollView(this).apply {
+            setBackgroundColor(0xEFFFFFFF.toInt())
+            visibility = View.GONE
+            isFillViewport = true
+            addView(cameraControls)
+        }
+        video.addView(settingsScroll, FrameLayout.LayoutParams(-1, dp(250), Gravity.BOTTOM))
+        val settingsButton = Button(this).apply {
+            text = "⚙"
+            textSize = 22f
+            contentDescription = "Pengaturan kamera"
+            setOnClickListener {
+                settingsScroll.visibility = if (settingsScroll.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+        }
+        video.addView(settingsButton, FrameLayout.LayoutParams(dp(54), dp(50), Gravity.TOP or Gravity.END))
         root.addView(switchButton, LinearLayout.LayoutParams(-1, dp(42)))
         root.addView(exportButton, LinearLayout.LayoutParams(-1, dp(42)))
         root.addView(stopButton, LinearLayout.LayoutParams(-1, dp(48)))
@@ -289,14 +394,32 @@ class CameraLiveViewerActivity : Activity() {
                                             val videoTrack = event.track
                                             if (videoTrack is VideoTrack) {
                                                 videoTrack.addRenderer(renderer)
+                                                if (objectTrackingEnabled) videoTrack.addRenderer(objectTracker)
                                                 activeVideoTrack = videoTrack
                                                 gotVideo = true
                                                 timeout.removeCallbacks(videoTimeout)
                                                 status.text = "KAMERA ANGGOTA TERHUBUNG"
                                             }
                                         }
+                                        is RoomEvent.DataReceived -> {
+                                            val message = CameraLiveLeaseProtocol.decode(event.data)
+                                            if (message != null && message.type == "capability" &&
+                                                message.sessionId == requestId && message.control == "exposure_range"
+                                            ) {
+                                                val min = (message.value ?: -6.0).toInt()
+                                                val max = (message.value2 ?: 6.0).toInt()
+                                                if (max >= min) {
+                                                    exposureMinIndex = min
+                                                    exposureMaxIndex = max
+                                                    exposureSeek.max = (max - min).coerceAtLeast(0)
+                                                    exposureSeek.progress = (0 - min).coerceIn(0, exposureSeek.max)
+                                                    exposureLabel.text = "☀ EXPOSURE ($min…$max)"
+                                                }
+                                            }
+                                        }
                                         is RoomEvent.TrackUnsubscribed -> {
                                             if (event.track is VideoTrack && room === candidate) {
+                                                runCatching { (event.track as VideoTrack).removeRenderer(objectTracker) }
                                                 gotVideo = false
                                                 activeVideoTrack = null
                                                 status.text = "Siaran kamera anggota berhenti • menunggu sesi baru"
@@ -347,8 +470,12 @@ class CameraLiveViewerActivity : Activity() {
                 aeLockButton.isEnabled = true
                 autofocusButton.isEnabled = true
                 whiteBalanceButton.isEnabled = true
+                adaptiveExposureButton.isEnabled = true
+                objectTrackingButton.isEnabled = true
                 switchButton.text = "GANTI KE KAMERA BELAKANG"
                 publishLease(connection.room, "start")
+                sendCameraControl("exposure_range")
+                sendCameraControl("adaptive_exposure", 1.0)
                 leaseJob?.cancel()
                 leaseJob = scope.launch {
                     while (!stopped && !isFinishing && room === connection.room) {
@@ -453,6 +580,8 @@ class CameraLiveViewerActivity : Activity() {
         aeLockButton.isEnabled = false
         autofocusButton.isEnabled = false
         whiteBalanceButton.isEnabled = false
+        adaptiveExposureButton.isEnabled = false
+        objectTrackingButton.isEnabled = false
         timeout.removeCallbacks(videoTimeout)
         val active = room
         room = null
@@ -557,6 +686,8 @@ class CameraLiveViewerActivity : Activity() {
 
     override fun onDestroy() {
         timeout.removeCallbacks(videoTimeout)
+        activeVideoTrack?.let { runCatching { it.removeRenderer(objectTracker) } }
+        objectTracker.close()
         eventsJob?.cancel()
         leaseJob?.cancel()
         diagnosticsJob?.cancel()
