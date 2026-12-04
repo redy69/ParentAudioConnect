@@ -43,6 +43,7 @@ class CameraLiveViewerActivity : Activity() {
     private var requestId: String = UUID.randomUUID().toString()
     private var stopped = false
     private var gotVideo = false
+    private var rendererInitAttempted = false
     private lateinit var renderer: SurfaceViewRenderer
     private lateinit var status: TextView
     private lateinit var stopButton: Button
@@ -126,7 +127,11 @@ class CameraLiveViewerActivity : Activity() {
                         },
                         prepareRoom = { candidate ->
                             room = candidate
-                            try { candidate.initVideoRenderer(renderer) } catch (_: Exception) {}
+                            if (rendererInitAttempted) {
+                                try { renderer.release() } catch (_: Exception) {}
+                            }
+                            rendererInitAttempted = true
+                            candidate.initVideoRenderer(renderer)
                             eventsJob?.cancel()
                             eventsJob = scope.launch {
                                 candidate.events.collect { event ->
@@ -183,7 +188,8 @@ class CameraLiveViewerActivity : Activity() {
         val active = room
         room = null
         eventsJob?.cancel()
-        scope.launch(Dispatchers.IO) {
+        val stopScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        stopScope.launch {
             try {
                 val idToken = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
                 if (!idToken.isNullOrBlank()) {
@@ -195,6 +201,7 @@ class CameraLiveViewerActivity : Activity() {
             } catch (_: Exception) {}
             try { active?.disconnect() } catch (_: Exception) {}
             try { active?.release() } catch (_: Exception) {}
+            stopScope.cancel()
         }
         finish()
     }
