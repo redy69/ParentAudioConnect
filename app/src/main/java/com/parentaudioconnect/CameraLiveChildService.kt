@@ -277,8 +277,6 @@ class CameraLiveChildService : LifecycleService() {
                 val cameraTrack = participant.createVideoTrack(options = capture)
                 track = cameraTrack
                 cameraTrack.startCapture()
-                runCatching { cameraController?.apply(cameraTrack, "autofocus", 1.0, null, null) }
-                runCatching { cameraController?.apply(cameraTrack, "ae_lock", 0.0, null, null) }
                 check(participant.publishVideoTrack(cameraTrack)) { "LiveKit gagal menerbitkan video" }
                 lastParentHeartbeatAt = SystemClock.elapsedRealtime()
                 leaseWatchdogJob?.cancel()
@@ -319,7 +317,6 @@ class CameraLiveChildService : LifecycleService() {
                                                     )
                                                 }
                                             }
-                                            "control" -> applyRemoteControl(lease)
                                             "end" -> stopPublisher()
                                         }
                                     }
@@ -373,42 +370,6 @@ class CameraLiveChildService : LifecycleService() {
             else -> intArrayOf(480, 360, 600_000)
         }
         return CameraProfile(dimensionsAndBitrate[0], dimensionsAndBitrate[1], dimensionsAndBitrate[2], fps)
-    }
-
-    private suspend fun applyRemoteControl(message: CameraLiveLeaseMessage) {
-        if (message.sessionId != requestId || room == null) return
-        val control = message.control ?: return
-        if (control == "exposure_range") {
-            val range = runCatching { cameraController?.exposureRange(track) }.getOrNull()
-            if (range == null) {
-                update("Rentang exposure perangkat tidak dapat dibaca")
-            } else {
-                val activeRoom = room ?: return
-                runCatching {
-                    activeRoom.localParticipant.publishData(
-                        CameraLiveLeaseProtocol.encodeCapability(
-                            message.sessionId, "exposure_range",
-                            range.first.toDouble(), range.second.toDouble()
-                        ),
-                        DataPublishReliability.RELIABLE,
-                        CameraLiveLeaseProtocol.TOPIC
-                    ).getOrThrow()
-                }.onFailure { update("Rentang exposure gagal dikirim ke orang tua") }
-            }
-            return
-        }
-        if (control == "profile") {
-            val nextResolution = (message.value ?: resolution.toDouble()).toInt().toString()
-                .takeIf { it in setOf("240", "360", "480", "540", "720") } ?: resolution
-            val nextFps = (message.value2 ?: captureFps.toDouble()).toInt().coerceIn(15, 30)
-            reconfigurePublisher(nextResolution, nextFps)
-            return
-        }
-        val result = runCatching {
-            cameraController?.apply(track, control, message.value, message.x, message.y)
-                ?: "Kontrol kamera lanjutan tidak tersedia; streaming dasar tetap berjalan"
-        }.getOrElse { "Kontrol kamera gagal: " + (it.localizedMessage ?: "perangkat menolak pengaturan") }
-        update("Kamera aktif • $result")
     }
 
     private suspend fun reconfigurePublisher(nextResolution: String, nextFps: Int) {
