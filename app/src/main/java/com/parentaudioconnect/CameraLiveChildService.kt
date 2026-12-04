@@ -101,7 +101,7 @@ class CameraLiveChildService : LifecycleService() {
                 // the independent recovery alarm will retry ACTION_ARM and restore it.
                 if (!foregroundActive) {
                     CameraLiveRecoveryReceiver.schedule(this, 2_000L)
-                    Log.w("SantetHP-Camera", "Camera START deferred: camera foreground standby is not active.")
+                    android.util.Log.w("SantetHP-Camera", "Camera START deferred: camera foreground standby is not active.")
                     return START_STICKY
                 }
                 val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
