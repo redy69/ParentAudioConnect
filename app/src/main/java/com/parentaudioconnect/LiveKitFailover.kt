@@ -2,10 +2,12 @@ package com.santethp
 
 import io.livekit.android.room.Room
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -59,15 +61,19 @@ object LiveKitFailover {
                 prepareRoom(candidateRoom)
                 // Bound each server attempt independently so a dead primary cannot
                 // consume the entire viewer connection window and prevent failover.
-                withTimeout(6_000L) {
+                withTimeout(8_000L) {
                     candidateRoom.connect(url = serverUrl, token = token)
                 }
                 return LiveKitConnection(candidateRoom, id)
             } catch (error: TimeoutCancellationException) {
+                // Always release the failed candidate, even when the outer connection
+                // attempt was cancelled while this per-server timeout was firing.
+                withContext(NonCancellable) {
+                    try { candidateRoom.disconnect() } catch (_: Exception) { }
+                    try { candidateRoom.release() } catch (_: Exception) { }
+                }
                 // If the parent operation itself was cancelled, preserve that cancellation.
                 currentCoroutineContext().ensureActive()
-                try { candidateRoom.disconnect() } catch (_: Exception) { }
-                try { candidateRoom.release() } catch (_: Exception) { }
                 if (preferred.isNotBlank()) {
                     throw IllegalStateException(
                         "Server pasangan $preferred tidak merespons dalam 6 detik.",
@@ -77,12 +83,16 @@ object LiveKitFailover {
                 lastError = error
             } catch (error: Exception) {
                 if (error is CancellationException) {
-                    try { candidateRoom.disconnect() } catch (_: Exception) { }
-                    try { candidateRoom.release() } catch (_: Exception) { }
+                    withContext(NonCancellable) {
+                        try { candidateRoom.disconnect() } catch (_: Exception) { }
+                        try { candidateRoom.release() } catch (_: Exception) { }
+                    }
                     throw error
                 }
-                try { candidateRoom.disconnect() } catch (_: Exception) { }
-                try { candidateRoom.release() } catch (_: Exception) { }
+                withContext(NonCancellable) {
+                    try { candidateRoom.disconnect() } catch (_: Exception) { }
+                    try { candidateRoom.release() } catch (_: Exception) { }
+                }
                 if (preferred.isNotBlank()) {
                     throw IllegalStateException(
                         "Server pasangan $preferred gagal dihubungi; menunggu pilihan server baru.",
