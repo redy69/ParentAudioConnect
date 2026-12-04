@@ -300,8 +300,8 @@ class RemoteCameraService : LifecycleService() {
                 if (!isArmed() || room != null ||
                     (pendingCameraRequestId == null && activeCameraSessionId == null)
                 ) break
-                while (connecting && isActive) delay(500)
-                if (!isActive || !isArmed() || room != null) break
+                while (connecting) delay(500)
+                if (!isArmed() || room != null) break
                 connecting = true
                 connectCameraRoom()
                 attempt++
