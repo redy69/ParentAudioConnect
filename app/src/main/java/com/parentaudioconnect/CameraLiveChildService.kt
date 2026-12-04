@@ -246,14 +246,25 @@ class CameraLiveChildService : LifecycleService() {
                                     }
                                 }
                             }
-                            is RoomEvent.Disconnected -> if (room === activeRoom && requestId != null) stopPublisher()
+                            is RoomEvent.Disconnected -> {
+                                // An old room may finish disconnecting after a new
+                                // request has already replaced its session ID.
+                                if (room === activeRoom && requestId == newSession &&
+                                    publisherSessionId == newSession
+                                ) stopPublisher()
+                            }
                             else -> Unit
                         }
                     }
                 }
                 update("KAMERA AKTIF • siaran langsung ke orang tua")
                 expiryJob?.cancel()
-                expiryJob = scope.launch { delay(30 * 60 * 1000L); stopPublisher() }
+                expiryJob = scope.launch {
+                    delay(30 * 60 * 1000L)
+                    if (requestId == newSession && publisherSessionId == newSession) {
+                        stopPublisher()
+                    }
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (requestId == newSession) {
