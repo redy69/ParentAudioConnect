@@ -161,10 +161,14 @@ class CameraLiveChildService : LifecycleService() {
             update("Permintaan kamera tidak memiliki ID sesi")
             return
         }
-        val latestAcceptedSession = getSharedPreferences("parent_audio", MODE_PRIVATE)
-            .getString("camera_latest_session", null)
-        if (latestAcceptedSession != newSession) {
-            update("Permintaan kamera lama diabaikan • menunggu sesi baru dari orang tua")
+        val sessionPrefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        val latestAcceptedSession = sessionPrefs.getString("camera_latest_session", null)
+        val pendingSession = sessionPrefs.getString("camera_pending_session", null)
+        if (latestAcceptedSession != newSession ||
+            pendingSession != newSession ||
+            !sessionPrefs.getBoolean("camera_pending_start", false)
+        ) {
+            update("Permintaan kamera lama atau sudah dihentikan • menunggu sesi baru dari orang tua")
             return
         }
         if (publisherSessionId == newSession && (connecting || track != null)) return
