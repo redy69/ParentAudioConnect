@@ -411,10 +411,29 @@ class CameraLiveChildService : LifecycleService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Removing the child app from Recents ends only the current camera session.
-        // Keep the foreground standby service armed so a later, fresh parent request
-        // can establish a completely new LiveKit room with its own session ID.
+        // Keep the foreground camera-capable standby service alive; Android must not
+        // interpret task removal as a request to stop this explicitly consented service.
         if (!requestId.isNullOrBlank() || connecting || track != null || room != null) {
             stopPublisher()
+        }
+        if (isArmed()) {
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification("Siaga kamera tetap berjalan • menunggu permintaan orang tua"),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                    )
+                } else {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification("Siaga kamera tetap berjalan • menunggu permintaan orang tua")
+                    )
+                }
+            } catch (_: Exception) {
+                // Do not clear the user's consent here. If Android/OEM stops the
+                // service, the next FCM attempt will surface a recovery notification.
+            }
         }
         super.onTaskRemoved(rootIntent)
     }
