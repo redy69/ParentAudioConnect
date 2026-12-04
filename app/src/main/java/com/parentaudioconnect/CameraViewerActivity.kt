@@ -472,9 +472,22 @@ class CameraViewerActivity : Activity() {
                 val idToken = FirebaseAuth.getInstance().currentUser
                     ?.getIdToken(false)?.awaitResult()?.token
                     ?: throw IllegalStateException("Sesi Firebase orang tua tidak tersedia")
+                // Camera Live has its own server selection, separate from Audio Live.
+                // Pin the Owner's camera session to server 1 (main) before requesting
+                // the camera token so the child receives the same project through FCM.
+                val cameraSelection = JSONObject()
+                    .put("idToken", idToken)
+                    .put("code", code)
+                    .put("kind", "camera")
+                    .put("serverId", "main")
+                withContext(Dispatchers.IO) {
+                    postJson("$WORKER_BASE/select-server", cameraSelection)
+                }
                 val response = withContext(Dispatchers.IO) {
                     postJson("$WORKER_BASE/camera-token", JSONObject()
-                        .put("idToken", idToken).put("code", code))
+                        .put("idToken", idToken)
+                        .put("code", code)
+                        .put("preferredServerId", "main"))
                 }
                 if (response.optString("role") != "parent") {
                     throw IllegalStateException("Akun ini bukan anggota keluarga untuk perangkat tersebut")
@@ -552,7 +565,9 @@ class CameraViewerActivity : Activity() {
                     // The Owner can recover from a previously saved camera server that
                     // no longer responds. The successful server is persisted below before
                     // the child is instructed to join it.
-                    allowFallbackWhenPreferred = true
+                    // Keep this Owner-side diagnostic run pinned to server 1.
+                    // Do not silently move to a different LiveKit project.
+                    allowFallbackWhenPreferred = false
                     )
                 }
                 val activeRoom = liveKitConnection.room
