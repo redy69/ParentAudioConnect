@@ -44,7 +44,6 @@ class CameraLiveViewerActivity : Activity() {
     private var leaseJob: Job? = null
     private var requestId: String = System.currentTimeMillis().toString(36) + "_" + UUID.randomUUID().toString()
     private var stopped = false
-    private var cameraRequestSent = false
     private var gotVideo = false
     private var rendererInitAttempted = false
     private lateinit var renderer: SurfaceViewRenderer
@@ -174,7 +173,6 @@ class CameraLiveViewerActivity : Activity() {
                         .put("idToken", idToken).put("code", code)
                         .put("requestId", requestId).put("sessionId", requestId)
                         .put("action", "start").put("facing", "front").put("resolution", "360"))
-                    cameraRequestSent = true
                 }
                 publishLease(connection.room, "start")
                 leaseJob?.cancel()
@@ -198,7 +196,6 @@ class CameraLiveViewerActivity : Activity() {
                 eventsJob = null
                 leaseJob?.cancel()
                 leaseJob = null
-                cameraRequestSent = false
                 if (failedRoom != null) {
                     // If the request reached the Worker but the response/lease failed,
                     // send an explicit end plus a session-scoped stop. This also blocks
