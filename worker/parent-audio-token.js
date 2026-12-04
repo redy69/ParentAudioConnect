@@ -227,7 +227,21 @@ export default {
       const firestoreResponse = await fetch(pairingUrl(code), {
         headers: { Authorization: "Bearer " + body.idToken }
       });
-      if (!firestoreResponse.ok) return jsonResponse({ error: "Pairing not found or access denied" }, 403);
+      if (!firestoreResponse.ok) {
+        let firestoreReason = "unknown";
+        try {
+          const failure = await firestoreResponse.json();
+          firestoreReason = failure.error?.status || failure.error?.message || "Firestore rejected the document read";
+        } catch (_) {}
+        console.error("Camera pairing lookup failed", {
+          status: firestoreResponse.status,
+          reason: String(firestoreReason).slice(0, 160)
+        });
+        return jsonResponse({
+          error: "Pairing lookup failed (Firestore HTTP " + firestoreResponse.status + "): " +
+            String(firestoreReason).slice(0, 160)
+        }, 403);
+      }
 
       const document = await firestoreResponse.json();
       const fields = document.fields || {};
