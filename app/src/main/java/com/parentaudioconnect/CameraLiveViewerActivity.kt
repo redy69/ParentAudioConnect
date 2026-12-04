@@ -44,6 +44,7 @@ class CameraLiveViewerActivity : Activity() {
     private var leaseJob: Job? = null
     private var requestId: String = System.currentTimeMillis().toString(36) + "_" + UUID.randomUUID().toString()
     private var stopped = false
+    private var cameraRequestSent = false
     private var gotVideo = false
     private var rendererInitAttempted = false
     private lateinit var renderer: SurfaceViewRenderer
@@ -173,6 +174,7 @@ class CameraLiveViewerActivity : Activity() {
                         .put("idToken", idToken).put("code", code)
                         .put("requestId", requestId).put("sessionId", requestId)
                         .put("action", "start").put("facing", "front").put("resolution", "360"))
+                    cameraRequestSent = true
                 }
                 publishLease(connection.room, "start")
                 leaseJob?.cancel()
@@ -182,10 +184,45 @@ class CameraLiveViewerActivity : Activity() {
                         runCatching { publishLease(connection.room, "heartbeat") }
                     }
                 }
-                status.text = "Terhubung ke server kamera • menunggu video anggota…"
+                status.text = if (gotVideo) {
+                    "KAMERA ANGGOTA TERHUBUNG"
+                } else {
+                    "Terhubung ke server kamera • menunggu video anggota…"
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val failedRoom = room
+                room = null
+                eventsJob?.cancel()
+                eventsJob = null
+                leaseJob?.cancel()
+                leaseJob = null
+                cameraRequestSent = false
+                if (failedRoom != null) {
+                    // If the request reached the Worker but the response/lease failed,
+                    // send an explicit end plus a session-scoped stop. This also blocks
+                    // a delayed START FCM from opening a camera after the viewer failed.
+                    val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                    cleanup.launch {
+                        try { publishLease(failedRoom, "end") } catch (_: Exception) {}
+                        try {
+                            val token = FirebaseAuth.getInstance().currentUser
+                                ?.getIdToken(false)?.await()?.token
+                            if (!token.isNullOrBlank()) {
+                                postJson("$WORKER/request-camera", JSONObject()
+                                    .put("idToken", token).put("code", code)
+                                    .put("requestId", UUID.randomUUID().toString())
+                                    .put("sessionId", requestId)
+                                    .put("action", "stop").put("facing", "front")
+                                    .put("resolution", "360"))
+                            }
+                        } catch (_: Exception) {}
+                        try { failedRoom.disconnect() } catch (_: Exception) {}
+                        try { failedRoom.release() } catch (_: Exception) {}
+                        cleanup.cancel()
+                    }
+                }
                 if (!isFinishing) status.text = "Gagal menghubungkan kamera: " + (e.localizedMessage ?: "periksa jaringan")
                 stopButton.text = "TUTUP"
             }
