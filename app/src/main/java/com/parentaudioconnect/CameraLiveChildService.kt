@@ -184,6 +184,11 @@ class CameraLiveChildService : LifecycleService() {
                     ))
                 })
                 val activeRoom = connection.room
+                if (requestId != newSession) {
+                    try { activeRoom.disconnect() } catch (_: Exception) {}
+                    try { activeRoom.release() } catch (_: Exception) {}
+                    return@launch
+                }
                 room = activeRoom
                 val participant = activeRoom.localParticipant
                 val preset = when (resolution) {
