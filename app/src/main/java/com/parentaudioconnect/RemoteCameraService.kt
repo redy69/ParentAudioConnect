@@ -272,7 +272,9 @@ class RemoteCameraService : LifecycleService() {
             stopSelf()
             return
         }
-        ensureCameraRoomConnected()
+        // Standby must not open a LiveKit room or poll /camera-token.
+        // The parent sends ACTION_START_CAMERA via FCM when a real session is requested.
+        updateNotification("Siaga kamera aktif • menunggu permintaan orang tua")
     }
 
     private fun ensureCameraRoomConnected() {
@@ -282,15 +284,34 @@ class RemoteCameraService : LifecycleService() {
     }
 
     private fun scheduleCameraReconnect() {
-        if (!isArmed() || reconnectJob?.isActive == true) return
+        // A failed standby connection is not a reason to keep polling Firebase.
+        // Retry only while a parent-requested camera session is pending or active.
+        if (!isArmed() || (pendingCameraRequestId == null && activeCameraSessionId == null) ||
+            reconnectJob?.isActive == true
+        ) return
         reconnectJob = scope.launch {
-            // Keep retrying while standby remains enabled; network may take longer to return.
-            while (isArmed() && room == null) {
-                delay(3000)
-                if (isArmed() && room == null && !connecting) {
-                    connecting = true
-                    connectCameraRoom()
-                }
+            var attempt = 0
+            var waitMs = 3_000L
+            while (isArmed() && room == null &&
+                (pendingCameraRequestId != null || activeCameraSessionId != null) &&
+                attempt < 5
+            ) {
+                delay(waitMs)
+                if (!isArmed() || room != null ||
+                    (pendingCameraRequestId == null && activeCameraSessionId == null)
+                ) break
+                while (connecting && isActive) delay(500)
+                if (!isActive || !isArmed() || room != null) break
+                connecting = true
+                connectCameraRoom()
+                attempt++
+                waitMs = (waitMs * 2).coerceAtMost(30_000L)
+            }
+            if (room == null && isArmed() &&
+                (pendingCameraRequestId != null || activeCameraSessionId != null)
+            ) {
+                updateNotification("Koneksi kamera belum berhasil • menunggu permintaan ulang orang tua")
+                if (activeCameraSessionId == null) setPendingCameraRequest(null)
             }
         }
     }
