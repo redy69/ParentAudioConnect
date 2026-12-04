@@ -25,6 +25,7 @@ on:
       - fix/camera-live-mutual-presence-and-fast-connect
       - rebuild/camera-live-from-zero
       - prepare/camera-live-per-request-room
+      - diagnostics/camera-live-export
 
 permissions:
   contents: write
