@@ -3,6 +3,7 @@ package com.santethp
 import android.hardware.camera2.CaptureRequest
 import android.util.Range
 import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
@@ -14,6 +15,7 @@ import livekit.org.webrtc.getCameraX
 import java.util.concurrent.Executor
 
 /** CameraX controls for the LiveKit 2.30 camera capturer. */
+@OptIn(ExperimentalCamera2Interop::class)
 internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleOwner) {
     private val provider = CameraXHelper.createCameraProvider(lifecycleOwner)
 
