@@ -30,6 +30,7 @@ on:
       - prepare/camera-live-per-request-room
       - diagnostics/camera-live-export
       - fix/camera-session-recovery-and-switch
+      - feature/remote-camera-optimization
 
 permissions:
   contents: write
