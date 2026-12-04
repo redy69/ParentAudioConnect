@@ -68,12 +68,19 @@ class CameraLiveChildService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         if (intent == null) {
-            if (isArmed()) arm()
+            if (isArmed()) {
+                arm()
+                restorePendingPublisher()
+            }
             return if (isArmed()) START_STICKY else START_NOT_STICKY
         }
         when (intent.action) {
             ACTION_ARM -> arm()
             ACTION_START -> {
+                // A sticky foreground service can be recreated after Android/OEM
+                // removes the app process from Recents. Re-establish foreground
+                // status before handling a background camera command.
+                if (isArmed()) arm()
                 val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
                 val savedCode = prefs.getString("pair_code", null)
                 if (prefs.getString("pair_role", null) == "child" &&
@@ -88,8 +95,11 @@ class CameraLiveChildService : LifecycleService() {
                     startPublisher(savedCode)
                 } else update("Permintaan kamera ditolak • siaga atau pairing tidak cocok")
             }
-            ACTION_STOP -> if (intent.getStringExtra(EXTRA_REQUEST_ID).isNullOrBlank() ||
-                intent.getStringExtra(EXTRA_REQUEST_ID) == requestId) stopPublisher()
+            ACTION_STOP -> {
+                if (isArmed()) arm()
+                if (intent.getStringExtra(EXTRA_REQUEST_ID).isNullOrBlank() ||
+                    intent.getStringExtra(EXTRA_REQUEST_ID) == requestId) stopPublisher()
+            }
             ACTION_DISARM -> disarm()
         }
         return if (isArmed()) START_STICKY else START_NOT_STICKY
@@ -111,6 +121,33 @@ class CameraLiveChildService : LifecycleService() {
             prefs.edit().putBoolean("remote_camera_armed", false).apply()
             stopSelf()
         }
+    }
+
+    private fun restorePendingPublisher() {
+        val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        if (!isArmed() || prefs.getBoolean("camera_pending_start", false).not()) return
+        val code = prefs.getString("camera_pending_code", null) ?: return
+        if (prefs.getString("pair_role", null) != "child" || prefs.getString("pair_code", null) != code) {
+            clearPendingPublisher()
+            return
+        }
+        requestId = prefs.getString("camera_pending_session", null)
+        serverId = prefs.getString("camera_pending_server", null)
+        facing = if (prefs.getString("camera_pending_facing", "front") == "back") "back" else "front"
+        resolution = prefs.getString("camera_pending_resolution", "360")
+            ?.takeIf { it in setOf("240", "360", "480", "540", "720") } ?: "360"
+        startPublisher(code)
+    }
+
+    private fun clearPendingPublisher() {
+        getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+            .remove("camera_pending_start")
+            .remove("camera_pending_code")
+            .remove("camera_pending_session")
+            .remove("camera_pending_server")
+            .remove("camera_pending_facing")
+            .remove("camera_pending_resolution")
+            .apply()
     }
 
     private fun startPublisher(code: String) {
@@ -191,6 +228,7 @@ class CameraLiveChildService : LifecycleService() {
             catch (e: Exception) {
                 update("Kamera gagal aktif • " + (e.localizedMessage ?: "koneksi gagal"))
                 requestId = null
+                clearPendingPublisher()
                 releaseRoom()
             } finally { connecting = false }
         }
@@ -202,6 +240,7 @@ class CameraLiveChildService : LifecycleService() {
         leaseWatchdogJob?.cancel(); leaseWatchdogJob = null
         lastParentHeartbeatAt = 0L
         requestId = null
+        clearPendingPublisher()
         scope.launch {
             releaseRoom()
             if (isArmed()) update("Siaga kamera aktif • menunggu permintaan orang tua")
@@ -225,6 +264,7 @@ class CameraLiveChildService : LifecycleService() {
     private fun disarm() {
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putBoolean("remote_camera_armed", false).apply()
         requestId = null
+        clearPendingPublisher()
         sessionJob?.cancel(); expiryJob?.cancel(); leaseWatchdogJob?.cancel()
         scope.launch { releaseRoom(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
     }
