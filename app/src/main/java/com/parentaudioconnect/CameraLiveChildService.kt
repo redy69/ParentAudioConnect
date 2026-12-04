@@ -1,0 +1,258 @@
+package com.santethp
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.lifecycle.LifecycleService
+import com.google.android.gms.tasks.Task
+import com.google.firebase.auth.FirebaseAuth
+import io.livekit.android.AudioOptions
+import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.NoAudioHandler
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
+import io.livekit.android.room.Room
+import io.livekit.android.room.track.CameraPosition
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.VideoPreset43
+import kotlinx.coroutines.*
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** Child-side Camera Live transport. Standby is explicit; LiveKit connects only on a validated parent request. */
+class CameraLiveChildService : LifecycleService() {
+    companion object {
+        const val ACTION_ARM = "com.santethp.camera_live.ARM"
+        const val ACTION_START = "com.santethp.camera_live.START"
+        const val ACTION_STOP = "com.santethp.camera_live.STOP"
+        const val ACTION_DISARM = "com.santethp.camera_live.DISARM"
+        const val EXTRA_CODE = "camera_pairing_code"
+        const val EXTRA_REQUEST_ID = "camera_request_id"
+        const val EXTRA_SERVER_ID = "livekit_server_id"
+        const val EXTRA_FACING = "camera_facing"
+        const val EXTRA_RESOLUTION = "camera_resolution"
+        private const val WORKER = "https://parent-audio-token.yudhis-r15.workers.dev"
+        private const val CHANNEL = "camera_live_standby_v2"
+        private const val NOTIFICATION_ID = 4311
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var room: Room? = null
+    private var track: LocalVideoTrack? = null
+    private var sessionJob: Job? = null
+    private var expiryJob: Job? = null
+    private var eventsJob: Job? = null
+    @Volatile private var requestId: String? = null
+    @Volatile private var serverId: String? = null
+    @Volatile private var facing = "front"
+    @Volatile private var resolution = "360"
+    @Volatile private var connecting = false
+
+    override fun onCreate() { super.onCreate(); createChannel() }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        when (intent?.action) {
+            ACTION_ARM -> arm()
+            ACTION_START -> {
+                val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+                val savedCode = prefs.getString("pair_code", null)
+                if (prefs.getString("pair_role", null) == "child" &&
+                    prefs.getBoolean("remote_camera_armed", false) &&
+                    !savedCode.isNullOrBlank() && savedCode == intent.getStringExtra(EXTRA_CODE)
+                ) {
+                    requestId = intent.getStringExtra(EXTRA_REQUEST_ID)
+                    serverId = intent.getStringExtra(EXTRA_SERVER_ID)?.takeIf { it.isNotBlank() }
+                    facing = if (intent.getStringExtra(EXTRA_FACING) == "back") "back" else "front"
+                    resolution = intent.getStringExtra(EXTRA_RESOLUTION)
+                        ?.takeIf { it in setOf("240","360","480","540","720") } ?: "360"
+                    startPublisher(savedCode)
+                } else update("Permintaan kamera ditolak • siaga atau pairing tidak cocok")
+            }
+            ACTION_STOP -> if (intent.getStringExtra(EXTRA_REQUEST_ID).isNullOrBlank() ||
+                intent.getStringExtra(EXTRA_REQUEST_ID) == requestId) stopPublisher()
+            ACTION_DISARM -> disarm()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun arm() {
+        val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+            prefs.getString("pair_role", null) != "child" ||
+            prefs.getString("pair_code", null).isNullOrBlank()
+        ) { update("Izin kamera atau pairing belum siap"); stopSelf(); return }
+        try {
+            val note = notification("Siaga kamera aktif • menunggu permintaan orang tua")
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+            else startForeground(NOTIFICATION_ID, note)
+            prefs.edit().putBoolean("remote_camera_armed", true).apply()
+            update("Siaga kamera aktif • menunggu permintaan orang tua")
+        } catch (_: Exception) {
+            prefs.edit().putBoolean("remote_camera_armed", false).apply()
+            stopSelf()
+        }
+    }
+
+    private fun startPublisher(code: String) {
+        if (connecting || track != null) return
+        connecting = true
+        sessionJob?.cancel()
+        sessionJob = scope.launch {
+            try {
+                update("Permintaan diterima • menghubungkan kamera…")
+                val user = FirebaseAuth.getInstance().currentUser ?: error("Sesi anggota tidak tersedia")
+                val idToken = user.getIdToken(false).await().token ?: error("Token akun kosong")
+                val response = postJson("$WORKER/camera-token", JSONObject()
+                    .put("idToken", idToken).put("code", code).put("preferredServerId", serverId ?: "main"))
+                check(response.optString("role") == "child") { "Server tidak mengenali perangkat sebagai anggota" }
+                val connection = LiveKitFailover.connectWithServer(response, {
+                    LiveKit.create(applicationContext, overrides = LiveKitOverrides(
+                        audioOptions = AudioOptions(audioHandler = NoAudioHandler())
+                    ))
+                })
+                val activeRoom = connection.room
+                room = activeRoom
+                val participant = activeRoom.localParticipant
+                val preset = when (resolution) {
+                    "240" -> VideoPreset43.H240
+                    "480" -> VideoPreset43.H480
+                    "540" -> VideoPreset43.H540
+                    "720" -> VideoPreset43.H720
+                    else -> VideoPreset43.H360
+                }
+                val capture = participant.videoTrackCaptureDefaults.copy(
+                    position = if (facing == "front") CameraPosition.FRONT else CameraPosition.BACK,
+                    captureParams = preset.capture
+                )
+                participant.videoTrackCaptureDefaults = capture
+                participant.videoTrackPublishDefaults =
+                    participant.videoTrackPublishDefaults.copy(videoEncoding = preset.encoding)
+                val cameraTrack = participant.createVideoTrack(options = capture)
+                track = cameraTrack
+                cameraTrack.startCapture()
+                check(participant.publishVideoTrack(cameraTrack)) { "LiveKit gagal menerbitkan video" }
+                eventsJob?.cancel()
+                eventsJob = scope.launch {
+                    activeRoom.events.collect { event ->
+                        if (event is RoomEvent.Disconnected && room === activeRoom && requestId != null) {
+                            stopPublisher()
+                        }
+                    }
+                }
+                update("KAMERA AKTIF • siaran langsung ke orang tua")
+                expiryJob?.cancel()
+                expiryJob = scope.launch { delay(30 * 60 * 1000L); stopPublisher() }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                update("Kamera gagal aktif • " + (e.localizedMessage ?: "koneksi gagal"))
+                requestId = null
+                releaseRoom()
+            } finally { connecting = false }
+        }
+    }
+
+    private fun stopPublisher() {
+        sessionJob?.cancel(); sessionJob = null
+        expiryJob?.cancel(); expiryJob = null
+        requestId = null
+        scope.launch {
+            releaseRoom()
+            if (isArmed()) update("Siaga kamera aktif • menunggu permintaan orang tua")
+        }
+    }
+
+    private suspend fun releaseRoom() {
+        eventsJob?.cancel(); eventsJob = null
+        val oldRoom = room; val oldTrack = track
+        room = null; track = null
+        if (oldRoom != null) {
+            if (oldTrack != null) {
+                try { oldRoom.localParticipant.unpublishTrack(oldTrack) } catch (_: Exception) {}
+                try { oldTrack.dispose() } catch (_: Exception) {}
+            }
+            try { oldRoom.disconnect() } catch (_: Exception) {}
+            try { oldRoom.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun disarm() {
+        getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putBoolean("remote_camera_armed", false).apply()
+        requestId = null
+        sessionJob?.cancel(); expiryJob?.cancel()
+        scope.launch { releaseRoom(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+    }
+
+    private fun isArmed() = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        .getBoolean("remote_camera_armed", false)
+
+    private fun postJson(endpoint: String, body: JSONObject): JSONObject {
+        val c = URL(endpoint).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"; c.connectTimeout = 12000; c.readTimeout = 12000
+            c.doOutput = true; c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val status = c.responseCode
+            val stream = if (status in 200..299) c.inputStream else c.errorStream
+            val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "{}")
+            if (status !in 200..299) error(json.optString("error", "Server menolak permintaan kamera"))
+            return json
+        } finally { c.disconnect() }
+    }
+
+    private fun notification(message: String): Notification {
+        val open = PendingIntent.getActivity(this, 4311, Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 4312,
+            Intent(this, CameraLiveChildService::class.java).setAction(ACTION_DISARM),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_camera).setContentTitle("SantetHP • Siaga Kamera")
+            .setContentText(message).setContentIntent(open)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Matikan siaga", stop)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE).setOngoing(true).setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW).build()
+    }
+
+    private fun update(message: String) =
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Siaga kamera SantetHP", NotificationManager.IMPORTANCE_LOW))
+    }
+
+    override fun onBind(intent: Intent): IBinder? = super.onBind(intent)
+
+    override fun onDestroy() {
+        sessionJob?.cancel(); expiryJob?.cancel(); eventsJob?.cancel()
+        val old = room; room = null; track = null
+        if (old != null) CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try { old.localParticipant.setCameraEnabled(false) } catch (_: Exception) {}
+            try { old.disconnect() } catch (_: Exception) {}
+            try { old.release() } catch (_: Exception) {}
+        }
+        scope.cancel(); super.onDestroy()
+    }
+}
+
+private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { c ->
+    addOnCompleteListener { task ->
+        if (!c.isActive) return@addOnCompleteListener
+        if (task.isSuccessful) c.resume(task.result)
+        else c.resumeWithException(task.exception ?: IllegalStateException("Operasi Firebase gagal"))
+    }
+}
