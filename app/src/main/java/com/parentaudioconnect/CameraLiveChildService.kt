@@ -26,6 +26,7 @@ import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.VideoEncoding
+import io.livekit.android.room.track.DataPublishReliability
 import livekit.org.webrtc.RtpParameters
 import kotlinx.coroutines.*
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -377,6 +378,25 @@ class CameraLiveChildService : LifecycleService() {
     private suspend fun applyRemoteControl(message: CameraLiveLeaseMessage) {
         if (message.sessionId != requestId || room == null) return
         val control = message.control ?: return
+        if (control == "exposure_range") {
+            val range = runCatching { cameraController?.exposureRange(track) }.getOrNull()
+            if (range == null) {
+                update("Rentang exposure perangkat tidak dapat dibaca")
+            } else {
+                val activeRoom = room ?: return
+                runCatching {
+                    activeRoom.localParticipant.publishData(
+                        CameraLiveLeaseProtocol.encodeCapability(
+                            message.sessionId, "exposure_range",
+                            range.first.toDouble(), range.second.toDouble()
+                        ),
+                        DataPublishReliability.RELIABLE,
+                        CameraLiveLeaseProtocol.TOPIC
+                    ).getOrThrow()
+                }.onFailure { update("Rentang exposure gagal dikirim ke orang tua") }
+            }
+            return
+        }
         if (control == "profile") {
             val nextResolution = (message.value ?: resolution.toDouble()).toInt().toString()
                 .takeIf { it in setOf("240", "360", "480", "540", "720") } ?: resolution
