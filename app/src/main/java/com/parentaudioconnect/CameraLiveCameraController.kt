@@ -26,6 +26,13 @@ internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleO
     fun register() = CameraCapturerUtils.registerCameraProvider(provider)
     fun unregister() = CameraCapturerUtils.unregisterCameraProvider(provider)
 
+    suspend fun exposureRange(track: LocalVideoTrack?): Pair<Int, Int>? {
+        val flow = track?.capturer?.getCameraX() ?: return null
+        val camera = withTimeoutOrNull(4_000L) { flow.first { it != null } } ?: flow.value ?: return null
+        val range = camera.cameraInfo.exposureState.exposureCompensationRange
+        return range.lower to range.upper
+    }
+
     suspend fun apply(track: LocalVideoTrack?, control: String, value: Double?, x: Double?, y: Double?): String {
         val cameraFlow = track?.capturer?.getCameraX()
             ?: return "Kontrol kamera lanjutan tidak didukung oleh driver perangkat"
@@ -76,6 +83,25 @@ internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleO
                 cameraControl.startFocusAndMetering(action)
                 "Fokus dan metering ditahan pada titik pilihan"
             }
+            "adaptive_exposure" -> {
+                if (camera2 == null) return "Adaptive exposure Camera2 tidak tersedia"
+                val available = Camera2CameraInfo.from(camera.cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES)
+                if (available?.contains(CaptureRequest.CONTROL_AE_MODE_ON) != true) {
+                    return "Auto exposure tidak didukung kamera"
+                }
+                val enabled = (value ?: 1.0) >= 0.5
+                val options = CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, !enabled)
+                    .build()
+                camera2.setCaptureRequestOptions(options).addListener({}, Executor { it.run() })
+                if (enabled) "Adaptive exposure aktif" else "Adaptive exposure dijeda"
+            }
+            "exposure_range" -> {
+                val range = camera.cameraInfo.exposureState.exposureCompensationRange
+                "Rentang exposure " + range.lower + " sampai " + range.upper
+            }
             "ae_lock" -> {
                 if (camera2 == null) return "AE lock Camera2 tidak tersedia"
                 val lock = (value ?: 0.0) >= 0.5
@@ -104,7 +130,6 @@ internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleO
                 camera2.setCaptureRequestOptions(options).addListener({}, Executor { it.run() })
                 "White balance diperbarui"
             }
-            "object_tracking" -> "Object tracking belum diaktifkan; memerlukan modul visi komputer dan pengujian perangkat"
             else -> "Kontrol kamera tidak dikenal"
         }
     }
