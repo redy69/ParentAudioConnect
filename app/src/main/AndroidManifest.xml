@@ -89,12 +89,12 @@
             android:foregroundServiceType="location" />
 
         <service
-            android:name=".RemoteCameraService"
+            android:name=".CameraLiveChildService"
             android:exported="false"
-            android:foregroundServiceType="camera|microphone|mediaProjection" />
+            android:foregroundServiceType="camera" />
 
         <activity
-            android:name=".CameraViewerActivity"
+            android:name=".CameraLiveViewerActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
 
