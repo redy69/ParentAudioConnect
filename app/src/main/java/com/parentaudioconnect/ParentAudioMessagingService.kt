@@ -174,6 +174,28 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
         ) {
             try {
                 val stop = command == "CAMERA_STOP"
+                if (stop) {
+                    val activeSession = prefs.getString("camera_pending_session", null)
+                    val stopSession = message.data["sessionId"]
+                    if (stopSession.isNullOrBlank() || activeSession.isNullOrBlank() || stopSession == activeSession) {
+                        prefs.edit().remove("camera_pending_start")
+                            .remove("camera_pending_code")
+                            .remove("camera_pending_session")
+                            .remove("camera_pending_server")
+                            .remove("camera_pending_facing")
+                            .remove("camera_pending_resolution")
+                            .commit()
+                    }
+                } else {
+                    prefs.edit()
+                        .putBoolean("camera_pending_start", true)
+                        .putString("camera_pending_code", code)
+                        .putString("camera_pending_session", message.data["sessionId"] ?: message.data["requestId"])
+                        .putString("camera_pending_server", message.data["serverId"])
+                        .putString("camera_pending_facing", message.data["facing"] ?: "front")
+                        .putString("camera_pending_resolution", message.data["resolution"] ?: "360")
+                        .commit()
+                }
                 val cameraIntent = android.content.Intent(this, CameraLiveChildService::class.java).apply {
                     action = if (stop) CameraLiveChildService.ACTION_STOP else CameraLiveChildService.ACTION_START
                     putExtra(CameraLiveChildService.EXTRA_CODE, code)
@@ -185,7 +207,7 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
                     putExtra(CameraLiveChildService.EXTRA_FACING, message.data["facing"] ?: "front")
                     putExtra(CameraLiveChildService.EXTRA_RESOLUTION, message.data["resolution"] ?: "360")
                 }
-                startService(cameraIntent)
+                ContextCompat.startForegroundService(this, cameraIntent)
                 Log.i(TAG, "Camera Live command delivered: $command")
             } catch (error: Exception) {
                 Log.w(TAG, "Could not deliver Camera Live command: $command", error)
