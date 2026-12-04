@@ -231,7 +231,9 @@ export default {
         let firestoreReason = "unknown";
         try {
           const failure = await firestoreResponse.json();
-          firestoreReason = failure.error?.status || failure.error?.message || "Firestore rejected the document read";
+          const firestoreStatus = failure.error?.status || "UNKNOWN";
+          const firestoreMessage = failure.error?.message || "Firestore rejected the document read";
+          firestoreReason = firestoreStatus + ": " + String(firestoreMessage).slice(0, 180);
         } catch (_) {}
         console.error("Camera pairing lookup failed", {
           status: firestoreResponse.status,
