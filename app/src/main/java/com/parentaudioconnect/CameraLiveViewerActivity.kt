@@ -347,7 +347,6 @@ class CameraLiveViewerActivity : Activity() {
         timeout.removeCallbacks(videoTimeout)
         eventsJob?.cancel()
         leaseJob?.cancel()
-        diagnosticsJob?.cancel()
         val active = room
         room = null
         if (active != null && !stopped && requestId.isNotBlank()) {
