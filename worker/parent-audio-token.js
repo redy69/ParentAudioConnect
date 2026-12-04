@@ -79,21 +79,18 @@ function getLiveKitProjects(env) {
   return projects;
 }
 
-// Camera Live uses the numbered server credentials configured for the camera
-// fleet (LIVEKIT_1_KEY/SECRET/URL ... LIVEKIT_5_KEY/SECRET/URL). Accept the
-// API_KEY/API_SECRET spelling too, then fall back to the legacy names so older
-// deployments remain compatible. Keep this mapping separate from Audio Live.
+// Camera Live uses the same established ParentAudioConnect variable names
+// as Audio Live. Keep this function separate so camera routing can evolve
+// independently without introducing FamilyLink's numbered variable scheme.
 function getCameraLiveKitProjects(env) {
   const projects = [];
   addLiveKitProject(projects, "main",
-    env.LIVEKIT_1_KEY || env.LIVEKIT_1_API_KEY || env.LIVEKIT_API_KEY,
-    env.LIVEKIT_1_SECRET || env.LIVEKIT_1_API_SECRET || env.LIVEKIT_API_SECRET,
-    env.LIVEKIT_1_URL || env.LIVEKIT_URL);
+    env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, env.LIVEKIT_URL);
   for (let i = 2; i <= 5; i++) {
     addLiveKitProject(projects, "backup-" + i,
-      env["LIVEKIT_" + i + "_KEY"] || env["LIVEKIT_" + i + "_API_KEY"] || env["LIVEKIT_BACKUP_" + i + "_API_KEY"],
-      env["LIVEKIT_" + i + "_SECRET"] || env["LIVEKIT_" + i + "_API_SECRET"] || env["LIVEKIT_BACKUP_" + i + "_API_SECRET"],
-      env["LIVEKIT_" + i + "_URL"] || env["LIVEKIT_BACKUP_" + i + "_URL"]);
+      env["LIVEKIT_BACKUP_" + i + "_API_KEY"],
+      env["LIVEKIT_BACKUP_" + i + "_API_SECRET"],
+      env["LIVEKIT_BACKUP_" + i + "_URL"]);
   }
   return projects;
 }
