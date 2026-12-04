@@ -548,7 +548,11 @@ class CameraViewerActivity : Activity() {
                                 }
                             }
                         }
-                    }
+                    },
+                    // The Owner can recover from a previously saved camera server that
+                    // no longer responds. The successful server is persisted below before
+                    // the child is instructed to join it.
+                    allowFallbackWhenPreferred = true
                     )
                 }
                 val activeRoom = liveKitConnection.room
