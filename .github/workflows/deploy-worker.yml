@@ -11,6 +11,7 @@ on:
       - feature/camera-audio-separate-projection
       - feature/santethp-360p-adaptive-exposure
       - fix/camera-live-mutual-presence-and-fast-connect
+      - rebuild/camera-live-from-zero
     paths:
       - 'worker/**'
       - '.github/workflows/deploy-worker.yml'
