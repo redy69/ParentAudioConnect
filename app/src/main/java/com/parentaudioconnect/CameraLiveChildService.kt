@@ -56,6 +56,9 @@ class CameraLiveChildService : LifecycleService() {
     private var expiryJob: Job? = null
     private var eventsJob: Job? = null
     private var leaseWatchdogJob: Job? = null
+    // A stopped session releases its camera asynchronously. A new parent request
+    // must wait for that release before opening the camera again.
+    @Volatile private var cameraReleaseJob: Job? = null
     @Volatile private var lastParentHeartbeatAt = 0L
     @Volatile private var requestId: String? = null
     @Volatile private var serverId: String? = null
@@ -196,6 +199,11 @@ class CameraLiveChildService : LifecycleService() {
         connecting = true
         sessionJob = scope.launch {
             try {
+                // onTaskRemoved()/stopPublisher() detaches the old room immediately,
+                // but CameraX/Camera2 may still be releasing its device on IO.
+                // Wait for that cleanup to finish before creating a new video track.
+                cameraReleaseJob?.join()
+                if (requestId != newSession) return@launch
                 releaseRoom()
                 if (requestId != newSession) return@launch
                 update("Permintaan diterima • menghubungkan kamera…")
@@ -335,7 +343,7 @@ class CameraLiveChildService : LifecycleService() {
         val endedTrack = track
         room = null
         track = null
-        scope.launch {
+        cameraReleaseJob = scope.launch {
             releaseRoom(endedRoom, endedTrack)
             if (isArmed() && requestId == null) {
                 update("Siaga kamera aktif • menunggu permintaan orang tua")
