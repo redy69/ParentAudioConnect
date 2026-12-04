@@ -99,8 +99,12 @@ class CameraLiveChildService : LifecycleService() {
             }
             ACTION_STOP -> {
                 if (isArmed()) arm()
-                if (intent.getStringExtra(EXTRA_REQUEST_ID).isNullOrBlank() ||
-                    intent.getStringExtra(EXTRA_REQUEST_ID) == requestId) stopPublisher()
+                val stopSession = intent.getStringExtra(EXTRA_REQUEST_ID)
+                if (!stopSession.isNullOrBlank() && stopSession == requestId) {
+                    stopPublisher()
+                } else {
+                    update("Perintah berhenti kamera lama diabaikan")
+                }
             }
             ACTION_DISARM -> disarm()
         }
@@ -155,6 +159,12 @@ class CameraLiveChildService : LifecycleService() {
     private fun startPublisher(code: String) {
         val newSession = requestId ?: run {
             update("Permintaan kamera tidak memiliki ID sesi")
+            return
+        }
+        val latestAcceptedSession = getSharedPreferences("parent_audio", MODE_PRIVATE)
+            .getString("camera_latest_session", null)
+        if (latestAcceptedSession != newSession) {
+            update("Permintaan kamera lama diabaikan • menunggu sesi baru dari orang tua")
             return
         }
         if (publisherSessionId == newSession && (connecting || track != null)) return
@@ -270,7 +280,11 @@ class CameraLiveChildService : LifecycleService() {
         clearPendingPublisher()
         scope.launch {
             releaseRoom()
-            if (isArmed()) update("Siaga kamera aktif • menunggu permintaan orang tua")
+            // Do not overwrite a newer session's notification if a fresh request
+            // arrives while the previous room is being released.
+            if (isArmed() && requestId == null) {
+                update("Siaga kamera aktif • menunggu permintaan orang tua")
+            }
         }
     }
 
@@ -337,6 +351,16 @@ class CameraLiveChildService : LifecycleService() {
     }
 
     override fun onBind(intent: Intent): IBinder? = super.onBind(intent)
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Removing the child app from Recents ends only the current camera session.
+        // Keep the foreground standby service armed so a later, fresh parent request
+        // can establish a completely new LiveKit room with its own session ID.
+        if (!requestId.isNullOrBlank() || connecting || track != null || room != null) {
+            stopPublisher()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
 
     override fun onDestroy() {
         sessionJob?.cancel(); expiryJob?.cancel(); eventsJob?.cancel(); leaseWatchdogJob?.cancel()
