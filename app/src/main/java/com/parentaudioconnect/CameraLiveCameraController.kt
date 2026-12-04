@@ -1,0 +1,91 @@
+package com.santethp
+
+import android.hardware.camera2.CaptureRequest
+import android.util.Range
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.lifecycle.LifecycleOwner
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.video.CameraCapturerUtils
+import livekit.org.webrtc.CameraXHelper
+import livekit.org.webrtc.getCameraX
+import java.util.concurrent.Executor
+
+/** CameraX controls for the LiveKit 2.30 camera capturer. */
+internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleOwner) {
+    private val provider = CameraXHelper.createCameraProvider(lifecycleOwner)
+
+    fun register() = CameraCapturerUtils.registerCameraProvider(provider)
+    fun unregister() = CameraCapturerUtils.unregisterCameraProvider(provider)
+
+    fun apply(track: LocalVideoTrack?, control: String, value: Double?, x: Double?, y: Double?): String {
+        val camera = track?.capturer?.getCameraX()?.value
+            ?: return "Kontrol kamera lanjutan tidak didukung oleh driver perangkat"
+        val cameraControl = camera.cameraControl
+        val camera2 = runCatching { Camera2CameraControl.from(cameraControl) }.getOrNull()
+        return when (control) {
+            "zoom" -> {
+                val zoom = camera.cameraInfo.zoomState.value ?: return "Zoom kamera belum tersedia"
+                val target = (value ?: 1.0).toFloat().coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio)
+                cameraControl.setZoomRatio(target)
+                "Zoom " + String.format(java.util.Locale.US, "%.1f", target) + "x"
+            }
+            "exposure" -> {
+                val range: Range<Int> = camera.cameraInfo.exposureState.exposureCompensationRange
+                if (range.lower == 0 && range.upper == 0) return "Exposure compensation tidak didukung"
+                val index = (value ?: 0.0).toInt().coerceIn(range.lower, range.upper)
+                cameraControl.setExposureCompensationIndex(index)
+                "Exposure disetel ke indeks $index"
+            }
+            "autofocus" -> {
+                val mode = if ((value ?: 1.0) >= 0.5) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                    else CaptureRequest.CONTROL_AF_MODE_OFF
+                if (camera2 == null) return "Kontrol autofocus Camera2 tidak tersedia"
+                val options = CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, mode).build()
+                camera2.setCaptureRequestOptions(options).addListener({}, Executor { it.run() })
+                if (mode == CaptureRequest.CONTROL_AF_MODE_OFF) "Autofocus dimatikan" else "Autofocus kontinu aktif"
+            }
+            "focus_lock" -> {
+                if ((value ?: 1.0) < 0.5) {
+                    cameraControl.cancelFocusAndMetering()
+                    return "Penguncian fokus dilepas"
+                }
+                val px = (x ?: 0.5).toFloat().coerceIn(0f, 1f)
+                val py = (y ?: 0.5).toFloat().coerceIn(0f, 1f)
+                val point = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(px, py)
+                val action = FocusMeteringAction.Builder(
+                    point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                ).disableAutoCancel().build()
+                cameraControl.startFocusAndMetering(action)
+                "Fokus dan metering ditahan pada titik pilihan"
+            }
+            "ae_lock" -> {
+                if (camera2 == null) return "AE lock Camera2 tidak tersedia"
+                val lock = (value ?: 0.0) >= 0.5
+                val options = CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, lock).build()
+                camera2.setCaptureRequestOptions(options).addListener({}, Executor { it.run() })
+                if (lock) "Exposure dikunci" else "Auto exposure aktif"
+            }
+            "white_balance" -> {
+                if (camera2 == null) return "White balance manual tidak tersedia"
+                val mode = when ((value ?: 0.0).toInt()) {
+                    1 -> CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+                    2 -> CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT
+                    3 -> CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
+                    4 -> CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT
+                    else -> CaptureRequest.CONTROL_AWB_MODE_AUTO
+                }
+                val options = CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, mode).build()
+                camera2.setCaptureRequestOptions(options).addListener({}, Executor { it.run() })
+                "White balance diperbarui"
+            }
+            "object_tracking" -> "Object tracking belum diaktifkan; memerlukan modul visi komputer dan pengujian perangkat"
+            else -> "Kontrol kamera tidak dikenal"
+        }
+    }
+}
