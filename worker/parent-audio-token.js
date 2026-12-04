@@ -430,8 +430,8 @@ export default {
           return jsonResponse({ error: "Invalid Camera Live session ID" }, 400);
         }
         const action = body.action || "start";
-        if (action === "start" && !sessionId) {
-          return jsonResponse({ error: "A new Camera Live session ID is required" }, 400);
+        if (!sessionId) {
+          return jsonResponse({ error: "A Camera Live session ID is required for every camera command" }, 400);
         }
         const commands = { start: "CAMERA_START", switch: "CAMERA_SWITCH", stop: "CAMERA_STOP", resolution: "CAMERA_RESOLUTION", audio_start: "CAMERA_AUDIO_START", audio_stop: "CAMERA_AUDIO_STOP", camera_audio_mic_start: "CAMERA_AUDIO_MIC_START", camera_audio_mic_stop: "CAMERA_AUDIO_MIC_STOP", camera_audio_internal_start: "CAMERA_AUDIO_INTERNAL_START", camera_audio_internal_stop: "CAMERA_AUDIO_INTERNAL_STOP", camera_torch_on: "CAMERA_TORCH_ON", camera_torch_off: "CAMERA_TORCH_OFF" };
         const command = commands[action];
