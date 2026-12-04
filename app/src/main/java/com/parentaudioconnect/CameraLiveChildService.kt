@@ -17,13 +17,16 @@ import com.google.firebase.auth.FirebaseAuth
 import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.RoomOptions
 import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
-import io.livekit.android.room.track.VideoPreset43
+import io.livekit.android.room.track.VideoCaptureParameter
+import io.livekit.android.room.track.VideoEncoding
+import livekit.org.webrtc.RtpParameters
 import kotlinx.coroutines.*
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
@@ -64,11 +67,19 @@ class CameraLiveChildService : LifecycleService() {
     @Volatile private var serverId: String? = null
     @Volatile private var facing = "front"
     @Volatile private var resolution = "360"
+    @Volatile private var captureFps = 24
+    private var cameraController: CameraLiveCameraController? = null
     @Volatile private var connecting = false
     @Volatile private var publisherSessionId: String? = null
     @Volatile private var foregroundActive = false
 
-    override fun onCreate() { super.onCreate(); createChannel() }
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        runCatching {
+            cameraController = CameraLiveCameraController(this).also { it.register() }
+        }.onFailure { android.util.Log.w("SantetHP-Camera", "CameraX controls unavailable; using SDK camera fallback.", it) }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -115,6 +126,7 @@ class CameraLiveChildService : LifecycleService() {
                     facing = if (intent.getStringExtra(EXTRA_FACING) == "back") "back" else "front"
                     resolution = intent.getStringExtra(EXTRA_RESOLUTION)
                         ?.takeIf { it in setOf("240","360","480","540","720") } ?: "360"
+                    captureFps = 24
                     startPublisher(savedCode)
                 } else update("Permintaan kamera ditolak • siaga atau pairing tidak cocok")
             }
@@ -236,9 +248,11 @@ class CameraLiveChildService : LifecycleService() {
                     .put("sessionId", requestId ?: error("ID sesi kamera tidak tersedia")))
                 check(response.optString("role") == "child") { "Server tidak mengenali perangkat sebagai anggota" }
                 val connection = LiveKitFailover.connectWithServer(response, {
-                    LiveKit.create(appContext = applicationContext, overrides = LiveKitOverrides(
-                        audioOptions = AudioOptions(audioHandler = NoAudioHandler())
-                    ))
+                    LiveKit.create(
+                        appContext = applicationContext,
+                        options = RoomOptions(dynacast = false),
+                        overrides = LiveKitOverrides(audioOptions = AudioOptions(audioHandler = NoAudioHandler()))
+                    )
                 })
                 val activeRoom = connection.room
                 if (requestId != newSession) {
@@ -248,20 +262,17 @@ class CameraLiveChildService : LifecycleService() {
                 }
                 room = activeRoom
                 val participant = activeRoom.localParticipant
-                val preset = when (resolution) {
-                    "240" -> VideoPreset43.H240
-                    "480" -> VideoPreset43.H480
-                    "540" -> VideoPreset43.H540
-                    "720" -> VideoPreset43.H720
-                    else -> VideoPreset43.H360
-                }
+                val profile = cameraProfile(resolution, captureFps)
                 val capture = participant.videoTrackCaptureDefaults.copy(
                     position = if (facing == "front") CameraPosition.FRONT else CameraPosition.BACK,
-                    captureParams = preset.capture
+                    captureParams = VideoCaptureParameter(profile.width, profile.height, profile.fps)
                 )
                 participant.videoTrackCaptureDefaults = capture
-                participant.videoTrackPublishDefaults =
-                    participant.videoTrackPublishDefaults.copy(videoEncoding = preset.encoding)
+                participant.videoTrackPublishDefaults = participant.videoTrackPublishDefaults.copy(
+                    videoEncoding = VideoEncoding(profile.bitrate, profile.fps),
+                    simulcast = false,
+                    degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+                )
                 val cameraTrack = participant.createVideoTrack(options = capture)
                 track = cameraTrack
                 cameraTrack.startCapture()
@@ -305,6 +316,7 @@ class CameraLiveChildService : LifecycleService() {
                                                     )
                                                 }
                                             }
+                                            "control" -> applyRemoteControl(lease)
                                             "end" -> stopPublisher()
                                         }
                                     }
@@ -342,6 +354,92 @@ class CameraLiveChildService : LifecycleService() {
                 }
             } finally {
                 if (publisherSessionId == newSession) connecting = false
+            }
+        }
+    }
+
+    private data class CameraProfile(val width: Int, val height: Int, val bitrate: Int, val fps: Int)
+
+    private fun cameraProfile(resolution: String, requestedFps: Int): CameraProfile {
+        val fps = requestedFps.coerceIn(15, 30)
+        val dimensionsAndBitrate = when (resolution) {
+            "240" -> intArrayOf(320, 240, 280_000)
+            "480" -> intArrayOf(640, 480, 850_000)
+            "540" -> intArrayOf(720, 540, 1_050_000)
+            "720" -> intArrayOf(960, 720, 1_500_000)
+            else -> intArrayOf(480, 360, 600_000)
+        }
+        return CameraProfile(dimensionsAndBitrate[0], dimensionsAndBitrate[1], dimensionsAndBitrate[2], fps)
+    }
+
+    private suspend fun applyRemoteControl(message: CameraLiveLeaseMessage) {
+        if (message.sessionId != requestId || room == null) return
+        val control = message.control ?: return
+        if (control == "profile") {
+            val nextResolution = (message.value ?: resolution.toDouble()).toInt().toString()
+                .takeIf { it in setOf("240", "360", "480", "540", "720") } ?: resolution
+            val nextFps = (message.value2 ?: captureFps.toDouble()).toInt().coerceIn(15, 30)
+            reconfigurePublisher(nextResolution, nextFps)
+            return
+        }
+        val result = runCatching {
+            cameraController?.apply(track, control, message.value, message.x, message.y)
+                ?: "Kontrol kamera lanjutan tidak tersedia; streaming dasar tetap berjalan"
+        }.getOrElse { "Kontrol kamera gagal: " + (it.localizedMessage ?: "perangkat menolak pengaturan") }
+        update("Kamera aktif • $result")
+    }
+
+    private suspend fun reconfigurePublisher(nextResolution: String, nextFps: Int) {
+        val activeRoom = room ?: return
+        val activeSession = requestId ?: return
+        val participant = activeRoom.localParticipant
+        val oldTrack = track ?: return
+        val profile = cameraProfile(nextResolution, nextFps)
+        val capture = participant.videoTrackCaptureDefaults.copy(
+            position = if (facing == "front") CameraPosition.FRONT else CameraPosition.BACK,
+            captureParams = VideoCaptureParameter(profile.width, profile.height, profile.fps)
+        )
+        val publishDefaults = participant.videoTrackPublishDefaults.copy(
+            videoEncoding = VideoEncoding(profile.bitrate, profile.fps),
+            simulcast = false,
+            degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+        )
+        try {
+            participant.unpublishTrack(oldTrack)
+            try { oldTrack.dispose() } catch (_: Exception) {}
+            if (requestId != activeSession || room !== activeRoom) return
+            participant.videoTrackCaptureDefaults = capture
+            participant.videoTrackPublishDefaults = publishDefaults
+            val replacement = participant.createVideoTrack(options = capture)
+            track = replacement
+            replacement.startCapture()
+            check(participant.publishVideoTrack(replacement)) { "LiveKit gagal menerbitkan ulang video" }
+            resolution = nextResolution
+            captureFps = nextFps
+            update("Kamera aktif • ${nextResolution}p / ${nextFps} FPS")
+        } catch (error: Exception) {
+            android.util.Log.e("SantetHP-Camera", "Could not reconfigure camera profile", error)
+            update("Pengaturan kualitas gagal • streaming akan dipulihkan")
+            if (requestId == activeSession && room === activeRoom && track == null) {
+                runCatching {
+                    val fallback = cameraProfile("360", 20)
+                    val fallbackCapture = participant.videoTrackCaptureDefaults.copy(
+                        position = if (facing == "front") CameraPosition.FRONT else CameraPosition.BACK,
+                        captureParams = VideoCaptureParameter(fallback.width, fallback.height, fallback.fps)
+                    )
+                    participant.videoTrackCaptureDefaults = fallbackCapture
+                    participant.videoTrackPublishDefaults = participant.videoTrackPublishDefaults.copy(
+                        videoEncoding = VideoEncoding(fallback.bitrate, fallback.fps),
+                        simulcast = false,
+                        degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+                    )
+                    val fallbackTrack = participant.createVideoTrack(options = fallbackCapture)
+                    track = fallbackTrack
+                    fallbackTrack.startCapture()
+                    check(participant.publishVideoTrack(fallbackTrack))
+                    resolution = "360"
+                    captureFps = 20
+                }.onFailure { update("Kamera gagal dipulihkan • ${it.localizedMessage ?: "periksa perangkat"}") }
             }
         }
     }
@@ -471,6 +569,8 @@ class CameraLiveChildService : LifecycleService() {
             try { old.disconnect() } catch (_: Exception) {}
             try { old.release() } catch (_: Exception) {}
         }
+        cameraController?.let { runCatching { it.unregister() } }
+        cameraController = null
         scope.cancel(); super.onDestroy()
     }
 }
