@@ -63,6 +63,7 @@ class CameraLiveChildService : LifecycleService() {
     @Volatile private var resolution = "360"
     @Volatile private var connecting = false
     @Volatile private var publisherSessionId: String? = null
+    @Volatile private var foregroundActive = false
 
     override fun onCreate() { super.onCreate(); createChannel() }
 
@@ -79,10 +80,11 @@ class CameraLiveChildService : LifecycleService() {
         when (intent.action) {
             ACTION_ARM -> arm()
             ACTION_START -> {
-                // A sticky foreground service can be recreated after Android/OEM
-                // removes the app process from Recents. Re-establish foreground
-                // status before handling a background camera command.
-                if (isArmed()) arm()
+                // The standby service is already a camera foreground service while
+                // armed. Do not call startForeground(camera) again for every FCM:
+                // Android 14+ can reject that redundant background camera promotion
+                // even though the existing foreground service is allowed to receive it.
+                if (isArmed() && !foregroundActive) arm()
                 val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
                 val savedCode = prefs.getString("pair_code", null)
                 if (prefs.getString("pair_role", null) == "child" &&
@@ -128,9 +130,11 @@ class CameraLiveChildService : LifecycleService() {
             val note = notification("Siaga kamera aktif • menunggu permintaan orang tua")
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
             else startForeground(NOTIFICATION_ID, note)
+            foregroundActive = true
             prefs.edit().putBoolean("remote_camera_armed", true).apply()
             update("Siaga kamera aktif • menunggu permintaan orang tua")
         } catch (_: Exception) {
+            foregroundActive = false
             prefs.edit().putBoolean("remote_camera_armed", false).apply()
             stopSelf()
         }
@@ -361,6 +365,7 @@ class CameraLiveChildService : LifecycleService() {
 
     private fun disarm() {
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putBoolean("remote_camera_armed", false).apply()
+        foregroundActive = false
         requestId = null
         clearPendingPublisher()
         sessionJob?.cancel(); expiryJob?.cancel(); leaseWatchdogJob?.cancel()
@@ -416,24 +421,11 @@ class CameraLiveChildService : LifecycleService() {
         if (!requestId.isNullOrBlank() || connecting || track != null || room != null) {
             stopPublisher()
         }
-        if (isArmed()) {
-            try {
-                if (Build.VERSION.SDK_INT >= 29) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification("Siaga kamera tetap berjalan • menunggu permintaan orang tua"),
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-                    )
-                } else {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification("Siaga kamera tetap berjalan • menunggu permintaan orang tua")
-                    )
-                }
-            } catch (_: Exception) {
-                // Do not clear the user's consent here. If Android/OEM stops the
-                // service, the next FCM attempt will surface a recovery notification.
-            }
+        if (isArmed() && foregroundActive) {
+            // Refresh only the existing notification. Re-promoting a running
+            // camera FGS from this background callback is unnecessary and can
+            // trip Android's while-in-use camera restrictions.
+            update("Siaga kamera tetap berjalan • menunggu permintaan orang tua")
         }
         super.onTaskRemoved(rootIntent)
     }
