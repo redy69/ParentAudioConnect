@@ -13,7 +13,7 @@ internal object CameraLiveLeaseProtocol {
 
     fun encode(type: String, sessionId: String, facing: String? = null): ByteArray {
         val json = JSONObject().put("type", type).put("sessionId", sessionId)
-        if (type == "switch" && facing in setOf("front", "back")) json.put("facing", facing)
+        if (type == "switch" && (facing == "front" || facing == "back")) json.put("facing", facing)
         return json.toString().toByteArray(Charsets.UTF_8)
     }
 
