@@ -525,21 +525,27 @@ class CameraLiveChildService : LifecycleService() {
     override fun onBind(intent: Intent): IBinder? = super.onBind(intent)
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Swiping the app task from Recents is NOT a camera-stop command.
-        // Keep the current LiveKit room and camera track attached to the
-        // foreground service. The session is ended only by the parent's
-        // explicit ACTION_STOP / lease end / normal expiry.
+        // Removing the child app from Recents ends only the current camera
+        // publisher. Keep the explicitly armed foreground standby service alive
+        // so a later, newer parent request can create a completely fresh room.
+        // stopPublisher() clears the persisted pending marker synchronously and
+        // releases the old CameraX/LiveKit resources asynchronously. Its
+        // cameraReleaseJob is joined by the next startPublisher() call.
         if (isArmed() && foregroundActive) {
             val cameraSessionActive =
                 !requestId.isNullOrBlank() && (connecting || track != null || room != null)
-            update(
-                if (cameraSessionActive) {
-                    "Kamera tetap berjalan • aplikasi anak ditutup dari layar terbaru"
-                } else {
-                    "Siaga kamera aktif • menunggu permintaan orang tua"
-                }
-            )
+            if (cameraSessionActive) {
+                android.util.Log.i(
+                    "SantetHP-Camera",
+                    "Child task removed from Recents; ending current publisher while preserving camera standby."
+                )
+                stopPublisher()
+            } else {
+                update("Siaga kamera aktif • menunggu sesi baru dari orang tua")
+            }
         }
+        // Keep the watchdog active for OEMs that unexpectedly terminate the
+        // foreground service after the task is swiped away.
         if (isArmed()) CameraLiveRecoveryReceiver.schedule(this, 2_000L)
         super.onTaskRemoved(rootIntent)
     }
