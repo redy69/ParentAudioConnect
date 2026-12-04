@@ -67,8 +67,8 @@ class CameraLiveChildService : LifecycleService() {
     @Volatile private var requestId: String? = null
     @Volatile private var serverId: String? = null
     @Volatile private var facing = "front"
-    @Volatile private var resolution = "360"
-    @Volatile private var captureFps = 24
+    @Volatile private var resolution = "480"
+    @Volatile private var captureFps = 20
     private var cameraController: CameraLiveCameraController? = null
     @Volatile private var connecting = false
     @Volatile private var publisherSessionId: String? = null
@@ -126,8 +126,8 @@ class CameraLiveChildService : LifecycleService() {
                     serverId = intent.getStringExtra(EXTRA_SERVER_ID)?.takeIf { it.isNotBlank() }
                     facing = if (intent.getStringExtra(EXTRA_FACING) == "back") "back" else "front"
                     resolution = intent.getStringExtra(EXTRA_RESOLUTION)
-                        ?.takeIf { it in setOf("240","360","480","540","720") } ?: "360"
-                    captureFps = 24
+                        ?.takeIf { it in setOf("240","360","480","540","720") } ?: "480"
+                    captureFps = 20
                     startPublisher(savedCode)
                 } else update("Permintaan kamera ditolak • siaga atau pairing tidak cocok")
             }
@@ -187,8 +187,8 @@ class CameraLiveChildService : LifecycleService() {
         requestId = prefs.getString("camera_pending_session", null)
         serverId = prefs.getString("camera_pending_server", null)
         facing = if (prefs.getString("camera_pending_facing", "front") == "back") "back" else "front"
-        resolution = prefs.getString("camera_pending_resolution", "360")
-            ?.takeIf { it in setOf("240", "360", "480", "540", "720") } ?: "360"
+        resolution = prefs.getString("camera_pending_resolution", "480")
+            ?.takeIf { it in setOf("240", "360", "480", "540", "720") } ?: "480"
         startPublisher(code)
     }
 
@@ -367,7 +367,7 @@ class CameraLiveChildService : LifecycleService() {
         val fps = requestedFps.coerceIn(15, 30)
         val dimensionsAndBitrate = when (resolution) {
             "240" -> intArrayOf(320, 240, 280_000)
-            "480" -> intArrayOf(640, 480, 850_000)
+            "480" -> intArrayOf(640, 480, 1_000_000)
             "540" -> intArrayOf(720, 540, 1_050_000)
             "720" -> intArrayOf(960, 720, 1_500_000)
             else -> intArrayOf(480, 360, 600_000)
@@ -444,7 +444,7 @@ class CameraLiveChildService : LifecycleService() {
             update("Pengaturan kualitas gagal • streaming akan dipulihkan")
             if (requestId == activeSession && room === activeRoom && track == null) {
                 runCatching {
-                    val fallback = cameraProfile("360", 20)
+                    val fallback = cameraProfile("480", 20)
                     val fallbackCapture = participant.videoTrackCaptureDefaults.copy(
                         position = if (facing == "front") CameraPosition.FRONT else CameraPosition.BACK,
                         captureParams = VideoCaptureParameter(fallback.width, fallback.height, fallback.fps)
@@ -459,7 +459,7 @@ class CameraLiveChildService : LifecycleService() {
                     track = fallbackTrack
                     fallbackTrack.startCapture()
                     check(participant.publishVideoTrack(fallbackTrack))
-                    resolution = "360"
+                    resolution = "480"
                     captureFps = 20
                 }.onFailure { update("Kamera gagal dipulihkan • ${it.localizedMessage ?: "periksa perangkat"}") }
             }
