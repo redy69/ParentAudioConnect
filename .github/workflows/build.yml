@@ -31,6 +31,7 @@ on:
       - diagnostics/camera-live-export
       - fix/camera-session-recovery-and-switch
       - feature/remote-camera-optimization
+      - feature/camera-settings-adaptive-object-tracking
 
 permissions:
   contents: write
