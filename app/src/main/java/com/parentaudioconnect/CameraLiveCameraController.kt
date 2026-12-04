@@ -15,6 +15,8 @@ import io.livekit.android.room.track.video.CameraCapturerUtils
 import livekit.org.webrtc.CameraXHelper
 import livekit.org.webrtc.getCameraX
 import java.util.concurrent.Executor
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** CameraX controls for the LiveKit 2.30 camera capturer. */
 @OptIn(ExperimentalCamera2Interop::class)
@@ -24,9 +26,12 @@ internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleO
     fun register() = CameraCapturerUtils.registerCameraProvider(provider)
     fun unregister() = CameraCapturerUtils.unregisterCameraProvider(provider)
 
-    fun apply(track: LocalVideoTrack?, control: String, value: Double?, x: Double?, y: Double?): String {
-        val camera = track?.capturer?.getCameraX()?.value
+    suspend fun apply(track: LocalVideoTrack?, control: String, value: Double?, x: Double?, y: Double?): String {
+        val cameraFlow = track?.capturer?.getCameraX()
             ?: return "Kontrol kamera lanjutan tidak didukung oleh driver perangkat"
+        val camera = withTimeoutOrNull(4_000L) { cameraFlow.first { it != null } }
+            ?: cameraFlow.value
+            ?: return "Kamera belum siap menerima kontrol"
         val cameraControl = camera.cameraControl
         val camera2 = runCatching { Camera2CameraControl.from(cameraControl) }.getOrNull()
         return when (control) {
