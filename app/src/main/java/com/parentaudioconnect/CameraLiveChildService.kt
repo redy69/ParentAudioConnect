@@ -289,7 +289,9 @@ class CameraLiveChildService : LifecycleService() {
                         }
                     }
                 }
-                update("KAMERA AKTIF • siaran langsung ke orang tua")
+                // Publishing a track is not proof that the receiver has rendered frames.
+                // Keep the notification honest until the parent viewer confirms video.
+                update("Kamera dimulai • menunggu video tampil di HP orang tua")
                 expiryJob?.cancel()
                 expiryJob = scope.launch {
                     delay(30 * 60 * 1000L)
