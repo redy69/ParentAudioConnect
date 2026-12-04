@@ -169,40 +169,29 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
             return
         }
 
-        if (command in setOf("CAMERA_START", "CAMERA_SWITCH", "CAMERA_STOP", "CAMERA_RESOLUTION", "CAMERA_AUDIO_START", "CAMERA_AUDIO_STOP", "CAMERA_AUDIO_MIC_START", "CAMERA_AUDIO_MIC_STOP", "CAMERA_AUDIO_INTERNAL_START", "CAMERA_AUDIO_INTERNAL_STOP", "CAMERA_TORCH_ON", "CAMERA_TORCH_OFF") &&
+        if (command in setOf("CAMERA_START", "CAMERA_STOP") &&
             isChild && isArmed && !code.isNullOrBlank() && code == savedCode
         ) {
             try {
-                val cameraIntent = android.content.Intent(
-                    this, RemoteCameraService::class.java
-                ).apply {
-                    action = when (command) {
-                        "CAMERA_AUDIO_START" -> RemoteCameraService.ACTION_START_CAMERA_AUDIO
-                        "CAMERA_AUDIO_STOP" -> RemoteCameraService.ACTION_STOP_CAMERA_AUDIO
-                        "CAMERA_AUDIO_MIC_START" -> RemoteCameraService.ACTION_CAMERA_MIC_ON
-                        "CAMERA_AUDIO_MIC_STOP" -> RemoteCameraService.ACTION_CAMERA_MIC_OFF
-                        "CAMERA_AUDIO_INTERNAL_START" -> RemoteCameraService.ACTION_CAMERA_INTERNAL_ON
-                        "CAMERA_AUDIO_INTERNAL_STOP" -> RemoteCameraService.ACTION_CAMERA_INTERNAL_OFF
-                        "CAMERA_TORCH_ON" -> RemoteCameraService.ACTION_CAMERA_TORCH_ON
-                        "CAMERA_TORCH_OFF" -> RemoteCameraService.ACTION_CAMERA_TORCH_OFF
-                        "CAMERA_SWITCH" -> RemoteCameraService.ACTION_SWITCH_CAMERA
-                        "CAMERA_STOP" -> RemoteCameraService.ACTION_STOP_CAMERA
-                        "CAMERA_RESOLUTION" -> RemoteCameraService.ACTION_SET_RESOLUTION
-                        else -> RemoteCameraService.ACTION_START_CAMERA
-                    }
-                    putExtra(RemoteCameraService.EXTRA_REQUEST_ID, message.data["requestId"])
-                    putExtra(RemoteCameraService.EXTRA_SESSION_ID, message.data["sessionId"])
-                    putExtra(RemoteCameraService.EXTRA_SERVER_ID, message.data["serverId"])
-                    putExtra("facing", message.data["facing"] ?: "back")
-                    putExtra("resolution", message.data["resolution"] ?: "720")
+                val stop = command == "CAMERA_STOP"
+                val cameraIntent = android.content.Intent(this, CameraLiveChildService::class.java).apply {
+                    action = if (stop) CameraLiveChildService.ACTION_STOP else CameraLiveChildService.ACTION_START
+                    putExtra(CameraLiveChildService.EXTRA_CODE, code)
+                    putExtra(
+                        CameraLiveChildService.EXTRA_REQUEST_ID,
+                        if (stop) message.data["sessionId"] else message.data["sessionId"] ?: message.data["requestId"]
+                    )
+                    putExtra(CameraLiveChildService.EXTRA_SERVER_ID, message.data["serverId"])
+                    putExtra(CameraLiveChildService.EXTRA_FACING, message.data["facing"] ?: "front")
+                    putExtra(CameraLiveChildService.EXTRA_RESOLUTION, message.data["resolution"] ?: "360")
                 }
                 startService(cameraIntent)
-                Log.i(TAG, "Remote camera request delivered to armed service")
+                Log.i(TAG, "Camera Live command delivered: $command")
             } catch (error: Exception) {
-                Log.w(TAG, "Could not deliver camera request to active service", error)
+                Log.w(TAG, "Could not deliver Camera Live command: $command", error)
             }
-        } else {
-            Log.i(TAG, "FCM message ignored: no matching armed camera session")
+        } else if (command?.startsWith("CAMERA_") == true) {
+            Log.i(TAG, "Camera command ignored: pairing mismatch, standby disabled, or unsupported command")
         }
     }
 
