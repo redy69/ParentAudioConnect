@@ -62,6 +62,7 @@ class CameraLiveChildService : LifecycleService() {
     @Volatile private var facing = "front"
     @Volatile private var resolution = "360"
     @Volatile private var connecting = false
+    @Volatile private var publisherSessionId: String? = null
 
     override fun onCreate() { super.onCreate(); createChannel() }
 
@@ -69,8 +70,9 @@ class CameraLiveChildService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         if (intent == null) {
             if (isArmed()) {
+                // If Android recreates the standby service, do not revive an old
+                // camera session. Only a fresh parent FCM request may start one.
                 arm()
-                restorePendingPublisher()
             }
             return if (isArmed()) START_STICKY else START_NOT_STICKY
         }
@@ -151,17 +153,30 @@ class CameraLiveChildService : LifecycleService() {
     }
 
     private fun startPublisher(code: String) {
-        if (connecting || track != null) return
-        connecting = true
+        val newSession = requestId ?: run {
+            update("Permintaan kamera tidak memiliki ID sesi")
+            return
+        }
+        if (publisherSessionId == newSession && (connecting || track != null)) return
+
+        // A fresh parent request always replaces any previous camera room.
         sessionJob?.cancel()
+        leaseWatchdogJob?.cancel()
+        expiryJob?.cancel()
+        publisherSessionId = newSession
+        connecting = true
         sessionJob = scope.launch {
             try {
+                releaseRoom()
+                if (requestId != newSession) return@launch
                 update("Permintaan diterima • menghubungkan kamera…")
                 val auth = FirebaseAuth.getInstance()
                 val user = auth.currentUser ?: auth.signInAnonymously().await().user ?: error("Sesi anggota tidak tersedia")
                 val idToken = user.getIdToken(false).await().token ?: error("Token akun kosong")
                 val response = postJson("$WORKER/camera-token", JSONObject()
-                    .put("idToken", idToken).put("code", code).put("preferredServerId", serverId ?: "main"))
+                    .put("idToken", idToken).put("code", code)
+                    .put("preferredServerId", serverId ?: "main")
+                    .put("sessionId", requestId ?: error("ID sesi kamera tidak tersedia")))
                 check(response.optString("role") == "child") { "Server tidak mengenali perangkat sebagai anggota" }
                 val connection = LiveKitFailover.connectWithServer(response, {
                     LiveKit.create(appContext = applicationContext, overrides = LiveKitOverrides(
@@ -169,6 +184,11 @@ class CameraLiveChildService : LifecycleService() {
                     ))
                 })
                 val activeRoom = connection.room
+                if (requestId != newSession) {
+                    try { activeRoom.disconnect() } catch (_: Exception) {}
+                    try { activeRoom.release() } catch (_: Exception) {}
+                    return@launch
+                }
                 room = activeRoom
                 val participant = activeRoom.localParticipant
                 val preset = when (resolution) {
@@ -226,11 +246,16 @@ class CameraLiveChildService : LifecycleService() {
                 expiryJob = scope.launch { delay(30 * 60 * 1000L); stopPublisher() }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                update("Kamera gagal aktif • " + (e.localizedMessage ?: "koneksi gagal"))
-                requestId = null
-                clearPendingPublisher()
-                releaseRoom()
-            } finally { connecting = false }
+                if (requestId == newSession) {
+                    update("Kamera gagal aktif • " + (e.localizedMessage ?: "koneksi gagal"))
+                    requestId = null
+                    publisherSessionId = null
+                    clearPendingPublisher()
+                    releaseRoom()
+                }
+            } finally {
+                if (publisherSessionId == newSession) connecting = false
+            }
         }
     }
 
@@ -240,6 +265,8 @@ class CameraLiveChildService : LifecycleService() {
         leaseWatchdogJob?.cancel(); leaseWatchdogJob = null
         lastParentHeartbeatAt = 0L
         requestId = null
+        publisherSessionId = null
+        connecting = false
         clearPendingPublisher()
         scope.launch {
             releaseRoom()
