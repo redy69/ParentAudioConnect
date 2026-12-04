@@ -177,21 +177,21 @@ class CameraLiveViewerActivity : Activity() {
         }
         val profileRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         qualityButton = Button(this).apply {
-            text = "KUALITAS 360p"
+            text = "🖥 RESOLUSI 360p"
             textSize = 11f
             setOnClickListener {
                 val choices = listOf("240", "360", "480", "540", "720")
                 selectedResolution = choices[(choices.indexOf(selectedResolution) + 1) % choices.size]
-                text = "KUALITAS " + selectedResolution + "p"
+                text = "🖥 RESOLUSI " + selectedResolution + "p"
                 sendCameraControl("profile", selectedResolution.toDouble(), selectedFps.toDouble())
             }
         }
         fpsButton = Button(this).apply {
-            text = "FPS 24"
+            text = "🎞 FPS 24"
             textSize = 11f
             setOnClickListener {
                 selectedFps = when (selectedFps) { 15 -> 24; 24 -> 30; else -> 15 }
-                text = "FPS " + selectedFps
+                text = "🎞 FPS " + selectedFps
                 sendCameraControl("profile", selectedResolution.toDouble(), selectedFps.toDouble())
             }
         }
@@ -200,7 +200,7 @@ class CameraLiveViewerActivity : Activity() {
         cameraControls.addView(profileRow)
 
         val zoomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        zoomRow.addView(TextView(this).apply { text = "ZOOM"; textSize = 11f }, LinearLayout.LayoutParams(dp(54), dp(36)))
+        zoomRow.addView(TextView(this).apply { text = "🔍 ZOOM"; textSize = 11f }, LinearLayout.LayoutParams(dp(54), dp(36)))
         val zoomSeek = SeekBar(this).apply { max = 100; progress = 0 }
         zoomRow.addView(zoomSeek, LinearLayout.LayoutParams(0, dp(36), 1f))
         cameraControls.addView(zoomRow)
@@ -228,29 +228,29 @@ class CameraLiveViewerActivity : Activity() {
 
         val focusRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         focusLockButton = Button(this).apply {
-            text = "KUNCI FOKUS: OFF"
+            text = "🎯 KUNCI FOKUS: OFF"
             textSize = 10f
             setOnClickListener {
                 focusLocked = !focusLocked
-                text = if (focusLocked) "KUNCI FOKUS: ON" else "KUNCI FOKUS: OFF"
+                text = if (focusLocked) "🎯 KUNCI FOKUS: ON" else "🎯 KUNCI FOKUS: OFF"
                 sendCameraControl("focus_lock", if (focusLocked) 1.0 else 0.0)
             }
         }
         aeLockButton = Button(this).apply {
-            text = "AE LOCK: OFF"
+            text = "🔒 AE LOCK: OFF"
             textSize = 10f
             setOnClickListener {
                 aeLocked = !aeLocked
-                text = if (aeLocked) "AE LOCK: ON" else "AE LOCK: OFF"
+                text = if (aeLocked) "🔒 AE LOCK: ON" else "🔒 AE LOCK: OFF"
                 sendCameraControl("ae_lock", if (aeLocked) 1.0 else 0.0)
             }
         }
         autofocusButton = Button(this).apply {
-            text = "AF AUTO: ON"
+            text = "◎ AUTOFOCUS: ON"
             textSize = 10f
             setOnClickListener {
                 autofocusEnabled = !autofocusEnabled
-                text = if (autofocusEnabled) "AF AUTO: ON" else "AF AUTO: OFF"
+                text = if (autofocusEnabled) "◎ AUTOFOCUS: ON" else "◎ AUTOFOCUS: OFF"
                 sendCameraControl("autofocus", if (autofocusEnabled) 1.0 else 0.0)
             }
         }
@@ -260,12 +260,12 @@ class CameraLiveViewerActivity : Activity() {
         cameraControls.addView(focusRow)
 
         whiteBalanceButton = Button(this).apply {
-            text = "WHITE BALANCE: AUTO"
+            text = "🎨 WHITE BALANCE: AUTO"
             textSize = 10f
             setOnClickListener {
                 whiteBalanceMode = (whiteBalanceMode + 1) % 5
                 val names = listOf("AUTO", "DAYLIGHT", "CLOUDY", "INCANDESCENT", "FLUORESCENT")
-                text = "WHITE BALANCE: " + names[whiteBalanceMode]
+                text = "🎨 WHITE BALANCE: " + names[whiteBalanceMode]
                 sendCameraControl("white_balance", whiteBalanceMode.toDouble())
             }
         }
