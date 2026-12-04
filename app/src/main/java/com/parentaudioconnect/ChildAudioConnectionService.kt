@@ -174,7 +174,7 @@ class ChildAudioConnectionService : Service() {
                         .putBoolean("remote_camera_armed", false)
                         .apply()
                     ChildDeviceStatusWorker.cancel(applicationContext)
-                    stopService(Intent(this, RemoteCameraService::class.java))
+                    stopService(Intent(this, CameraLiveChildService::class.java))
                     stopService(Intent(this, AudioPlaybackService::class.java))
                     updateNotification("Hubungan dengan orang tua telah dilepaskan")
                     stopSelf()
