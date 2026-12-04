@@ -64,7 +64,7 @@ class CameraLiveChildService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        when (intent?.action) {
+        if (intent == null && isArmed()) arm()\n        when (intent?.action) {
             ACTION_ARM -> arm()
             ACTION_START -> {
                 val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
