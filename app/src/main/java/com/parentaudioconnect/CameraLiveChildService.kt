@@ -80,14 +80,14 @@ class CameraLiveChildService : LifecycleService() {
                 // CAMERA_STOP clears the persisted pending marker, so an ended
                 // session cannot be revived by this recovery path.
                 arm()
-                if (isArmed()) restorePendingPublisher()
+                if (foregroundActive && isArmed()) restorePendingPublisher()
             }
             return if (isArmed()) START_STICKY else START_NOT_STICKY
         }
         when (intent.action) {
             ACTION_ARM -> {
                 arm()
-                if (isArmed()) restorePendingPublisher()
+                if (foregroundActive && isArmed()) restorePendingPublisher()
             }
             ACTION_START -> {
                 // The standby service is already a camera foreground service while
@@ -95,6 +95,15 @@ class CameraLiveChildService : LifecycleService() {
                 // Android 14+ can reject that redundant background camera promotion
                 // even though the existing foreground service is allowed to receive it.
                 if (isArmed() && !foregroundActive) arm()
+                // A cold FCM delivery may arrive after Android/OEM killed the standby
+                // process. Do not open LiveKit unless the camera foreground service
+                // was successfully re-established. Keep the persisted request pending;
+                // the independent recovery alarm will retry ACTION_ARM and restore it.
+                if (!foregroundActive) {
+                    CameraLiveRecoveryReceiver.schedule(this, 2_000L)
+                    Log.w("SantetHP-Camera", "Camera START deferred: camera foreground standby is not active.")
+                    return START_STICKY
+                }
                 val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
                 val savedCode = prefs.getString("pair_code", null)
                 if (prefs.getString("pair_role", null) == "child" &&
@@ -143,9 +152,13 @@ class CameraLiveChildService : LifecycleService() {
             foregroundActive = true
             prefs.edit().putBoolean("remote_camera_armed", true).apply()
             update("Siaga kamera aktif • menunggu permintaan orang tua")
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             foregroundActive = false
-            prefs.edit().putBoolean("remote_camera_armed", false).apply()
+            // A temporary background-FGS restriction must not erase the user's
+            // explicit standby consent. The watchdog can retry after Android allows
+            // the camera foreground service to be restored.
+            CameraLiveRecoveryReceiver.schedule(this, 2_000L)
+            android.util.Log.e("SantetHP-Camera", "Could not restore camera foreground standby; keeping standby armed for retry.", error)
             stopSelf()
         }
     }
