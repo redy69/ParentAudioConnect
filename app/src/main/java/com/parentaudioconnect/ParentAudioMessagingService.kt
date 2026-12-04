@@ -187,10 +187,21 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
                             .commit()
                     }
                 } else {
+                    val incomingSession = message.data["sessionId"] ?: message.data["requestId"].orEmpty()
+                    val incomingOrder = incomingSession.substringBefore('_').toLongOrNull(36) ?: 0L
+                    val existingSession = prefs.getString("camera_pending_session", null)
+                    val existingOrder = existingSession?.substringBefore('_')?.toLongOrNull(36) ?: 0L
+                    if (incomingSession.isBlank() ||
+                        (existingSession != null && existingSession != incomingSession &&
+                            (incomingOrder == 0L || existingOrder > incomingOrder))
+                    ) {
+                        Log.i(TAG, "Ignoring stale Camera Live start request")
+                        return
+                    }
                     prefs.edit()
                         .putBoolean("camera_pending_start", true)
                         .putString("camera_pending_code", code)
-                        .putString("camera_pending_session", message.data["sessionId"] ?: message.data["requestId"])
+                        .putString("camera_pending_session", incomingSession)
                         .putString("camera_pending_server", message.data["serverId"])
                         .putString("camera_pending_facing", message.data["facing"] ?: "front")
                         .putString("camera_pending_resolution", message.data["resolution"] ?: "360")
