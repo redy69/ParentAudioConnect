@@ -42,7 +42,7 @@ class CameraLiveViewerActivity : Activity() {
     private var room: Room? = null
     private var eventsJob: Job? = null
     private var leaseJob: Job? = null
-    private var requestId: String = UUID.randomUUID().toString()
+    private var requestId: String = System.currentTimeMillis().toString(36) + "_" + UUID.randomUUID().toString()
     private var stopped = false
     private var gotVideo = false
     private var rendererInitAttempted = false
@@ -110,7 +110,8 @@ class CameraLiveViewerActivity : Activity() {
                 }
                 val tokenResponse = withContext(Dispatchers.IO) {
                     postJson("$WORKER/camera-token", JSONObject()
-                        .put("idToken", idToken).put("code", code).put("preferredServerId", "main"))
+                        .put("idToken", idToken).put("code", code)
+                        .put("preferredServerId", "main").put("sessionId", requestId))
                 }
                 check(tokenResponse.optString("role") == "parent") {
                     "Akun ini tidak memiliki akses sebagai pemilik perangkat"
