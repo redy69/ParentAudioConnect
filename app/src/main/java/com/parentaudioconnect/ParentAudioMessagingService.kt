@@ -179,12 +179,22 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
                     // session. A delayed stop from an older session must not end a
                     // newer camera stream.
                     val stopSession = message.data["sessionId"].orEmpty()
+                    val stopOrder = stopSession.substringBefore('_').toLongOrNull(36) ?: 0L
                     val latestSession = prefs.getString("camera_latest_session", null)
-                    if (stopSession.isBlank() || stopSession != latestSession) {
+                    val latestOrder = latestSession?.substringBefore('_')?.toLongOrNull(36) ?: 0L
+                    if (stopSession.isBlank() || stopOrder <= 0L ||
+                        (latestSession != null && latestSession != stopSession &&
+                            (latestOrder <= 0L || stopOrder <= latestOrder))
+                    ) {
                         Log.i(TAG, "Ignoring stale or sessionless Camera Live stop request")
                         return
                     }
-                    prefs.edit().remove("camera_pending_start")
+                    // Record a stop even when its START FCM has not arrived yet.
+                    // This tombstone prevents a delayed START for the same session
+                    // from turning the camera on after the Owner has already closed it.
+                    prefs.edit()
+                        .putString("camera_latest_session", stopSession)
+                        .remove("camera_pending_start")
                         .remove("camera_pending_code")
                         .remove("camera_pending_session")
                         .remove("camera_pending_server")
