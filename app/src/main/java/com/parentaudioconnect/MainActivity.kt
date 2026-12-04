@@ -5500,8 +5500,8 @@ private var receivedMp3File: File? = null
         stopService(Intent(this, ChildLocationSharingService::class.java))
 
         try {
-            startService(Intent(this, RemoteCameraService::class.java).apply {
-                action = RemoteCameraService.ACTION_DISARM
+            startService(Intent(this, CameraLiveChildService::class.java).apply {
+                action = CameraLiveChildService.ACTION_DISARM
             })
         } catch (_: Exception) { }
         stopService(Intent(this, ChildAudioConnectionService::class.java))
@@ -6106,126 +6106,56 @@ private var receivedMp3File: File? = null
 
     private fun requestRemoteCamera() {
         if (currentRole != "parent") return
-        val code = selectedChildCode
-        if (code.isNullOrBlank()) {
-            statusText.text = "Pilih HP anak terlebih dahulu"
-            return
-        }
-        startActivity(Intent(this, CameraViewerActivity::class.java)
-            .putExtra(CameraViewerActivity.EXTRA_CODE, code))
+        val code = selectedChildCode ?: run { statusText.text = "Pilih HP anggota terlebih dahulu"; return }
+        startActivity(Intent(this, CameraLiveViewerActivity::class.java).putExtra(CameraLiveViewerActivity.EXTRA_CODE, code))
     }
-
-    /**
-     * Restore an explicitly enabled camera standby only while the child app is visible.
-     * This repairs a stale preference when Android has stopped the foreground service.
-     */
     private fun restoreCameraStandbyIfNeeded() {
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
-        if (prefs.getString("pair_role", null) != "child" ||
-            !prefs.getBoolean("remote_camera_armed", false)
-        ) return
-
+        if (prefs.getString("pair_role", null) != "child" || !prefs.getBoolean("remote_camera_armed", false)) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             prefs.edit().putBoolean("remote_camera_armed", false).apply()
             updateCameraStandbyButton()
             statusText.text = "Izin kamera tidak tersedia. Aktifkan siaga kamera kembali."
             return
         }
-
         try {
-            val serviceIntent = Intent(this, RemoteCameraService::class.java).apply {
-                action = RemoteCameraService.ACTION_ARM
-            }
-            ContextCompat.startForegroundService(this, serviceIntent)
-            rootLayout.postDelayed({
-                if (!isFinishing && !isDestroyed) updateCameraStandbyButton()
-            }, 1200)
-        } catch (error: Exception) {
-            statusText.text = "Pemulihan siaga kamera gagal: ${error.localizedMessage ?: "izin Android"}"
-        }
+            ContextCompat.startForegroundService(this, Intent(this, CameraLiveChildService::class.java).setAction(CameraLiveChildService.ACTION_ARM))
+            rootLayout.postDelayed({ if (!isFinishing && !isDestroyed) updateCameraStandbyButton() }, 1000L)
+        } catch (error: Exception) { statusText.text = "Pemulihan siaga kamera gagal: " + (error.localizedMessage ?: "izin Android") }
     }
-
     private fun updateCameraStandbyButton() {
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
-        val isPairedChild = currentRole == "child" &&
-            prefs.getString("pair_role", null) == "child" &&
-            !prefs.getString("pair_code", null).isNullOrBlank()
-        val armed = prefs.getBoolean("remote_camera_armed", false)
+        val pairedChild = currentRole == "child" && prefs.getString("pair_role", null) == "child" && !prefs.getString("pair_code", null).isNullOrBlank()
         cameraStandbyButton.text = "AKTIFKAN SIAGA KAMERA"
-        // Delayed service callbacks must not reveal this child-only control on
-        // the role-selection or parent screens after an unlink.
-        cameraStandbyButton.visibility = if (isPairedChild && !armed) View.VISIBLE else View.GONE
+        cameraStandbyButton.visibility = if (pairedChild && !prefs.getBoolean("remote_camera_armed", false)) View.VISIBLE else View.GONE
     }
-
     private fun toggleRemoteCameraStandby() {
         if (currentRole != "child") return
         val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
         if (prefs.getBoolean("remote_camera_armed", false)) {
-            startService(Intent(this, RemoteCameraService::class.java).apply {
-                action = RemoteCameraService.ACTION_DISARM
-            })
+            startService(Intent(this, CameraLiveChildService::class.java).setAction(CameraLiveChildService.ACTION_DISARM))
             cameraStandbyButton.visibility = View.VISIBLE
             cameraStandbyButton.text = "AKTIFKAN SIAGA KAMERA"
             statusText.text = "Siaga kamera dinonaktifkan"
             return
         }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION)
-            return
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION); return
         }
-        requestCameraAudioConsent()
+        armRemoteCameraStandby()
     }
-
-    private fun requestCameraAudioConsent() {
-        if (currentRole != "child") return
-        val prefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
-        val micPermissionGranted =
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        SantetHpDialogBuilder()
-            .setTitle("Suara saat Kamera Live")
-            .setMessage("Kamera Live dapat berjalan tanpa suara. Jika diizinkan, mikrofon HP ini akan mengirim suara lingkungan ke HP orang tua, termasuk suara YouTube yang keluar melalui speaker. SantetHP tidak meminta izin berbagi layar atau MediaProjection untuk fitur ini.")
-            .setNegativeButton("Kamera saja") { _, _ ->
-                prefs.edit().putBoolean("remote_camera_audio_consent", false).apply()
-                armRemoteCameraStandby()
-            }
-            .setPositiveButton("Izinkan mikrofon") { _, _ ->
-                if (micPermissionGranted) {
-                    prefs.edit().putBoolean("remote_camera_audio_consent", true).apply()
-                    armRemoteCameraStandby()
-                } else {
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), CAMERA_AUDIO_PERMISSION)
-                }
-            }
-            .setNeutralButton("Batal", null)
-            .show()
-    }
-
-    private fun armRemoteCameraStandby(projectionResultCode: Int? = null, projectionData: Intent? = null) {
+    private fun requestCameraAudioConsent() { armRemoteCameraStandby() }
+    private fun armRemoteCameraStandby() {
         if (currentRole != "child") return
         try {
-            val serviceIntent = Intent(this, RemoteCameraService::class.java).apply {
-                action = RemoteCameraService.ACTION_ARM
-                if (projectionResultCode != null && projectionData != null) {
-                    putExtra(RemoteCameraService.EXTRA_PROJECTION_RESULT_CODE, projectionResultCode)
-                    putExtra(RemoteCameraService.EXTRA_PROJECTION_DATA, projectionData)
-                }
-            }
-            ContextCompat.startForegroundService(this, serviceIntent)
-            // Return to the original connected-child page after the foreground service confirms arming.
-            statusText.text = "Menyiapkan siaga kamera..."
+            ContextCompat.startForegroundService(this, Intent(this, CameraLiveChildService::class.java).setAction(CameraLiveChildService.ACTION_ARM))
+            statusText.text = "Menyiapkan siaga kamera…"
             rootLayout.postDelayed({
                 updateCameraStandbyButton()
-                val armed = getSharedPreferences("parent_audio", MODE_PRIVATE)
-                    .getBoolean("remote_camera_armed", false)
-                statusText.text = if (armed) {
-                    "Siaga kamera aktif di latar belakang."
-                } else {
-                    "Siaga kamera belum berhasil aktif. Periksa izin kamera dan notifikasi."
-                }
-            }, 1000)
-        } catch (error: Exception) {
-            statusText.text = "Gagal mengaktifkan siaga kamera: ${error.localizedMessage ?: "izin Android"}"
-        }
+                val armed = getSharedPreferences("parent_audio", MODE_PRIVATE).getBoolean("remote_camera_armed", false)
+                statusText.text = if (armed) "Siaga kamera aktif • menunggu permintaan orang tua." else "Siaga kamera belum aktif. Periksa izin kamera dan notifikasi."
+            }, 1000L)
+        } catch (error: Exception) { statusText.text = "Gagal mengaktifkan siaga kamera: " + (error.localizedMessage ?: "izin Android") }
     }
 
     private fun generateCode(): String {
