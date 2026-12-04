@@ -23,6 +23,7 @@ on:
       - fix/family-member-camera-permissions
       - fix/family-member-inherit-livekit-server
       - fix/camera-live-mutual-presence-and-fast-connect
+      - rebuild/camera-live-from-zero
 
 permissions:
   contents: write
