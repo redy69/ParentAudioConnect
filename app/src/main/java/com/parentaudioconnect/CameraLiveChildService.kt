@@ -162,9 +162,11 @@ class CameraLiveChildService : LifecycleService() {
             return
         }
         val sessionPrefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        val latestSessionCode = sessionPrefs.getString("camera_latest_session_code", null)
         val latestAcceptedSession = sessionPrefs.getString("camera_latest_session", null)
         val pendingSession = sessionPrefs.getString("camera_pending_session", null)
-        if (latestAcceptedSession != newSession ||
+        if (latestSessionCode != code ||
+            latestAcceptedSession != newSession ||
             pendingSession != newSession ||
             !sessionPrefs.getBoolean("camera_pending_start", false)
         ) {
