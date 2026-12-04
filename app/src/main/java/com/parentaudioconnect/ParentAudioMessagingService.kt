@@ -255,6 +255,9 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
                 Log.i(TAG, "Camera Live command delivered: $command")
             } catch (error: Exception) {
                 Log.w(TAG, "Could not deliver Camera Live command: $command", error)
+                if (command == "CAMERA_START") showCameraStandbyRecoveryNotification(
+                    error.localizedMessage ?: "Android membatasi aktivasi kamera dari latar belakang"
+                )
             }
         } else if (command?.startsWith("CAMERA_") == true) {
             Log.i(TAG, "Camera command ignored: pairing mismatch, standby disabled, or unsupported command")
