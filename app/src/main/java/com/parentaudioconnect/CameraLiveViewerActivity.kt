@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.MotionEvent
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -45,9 +44,6 @@ class CameraLiveViewerActivity : Activity() {
     private var room: Room? = null
     private var eventsJob: Job? = null
     private var leaseJob: Job? = null
-    private var diagnosticsJob: Job? = null
-    private val diagnostics = CameraDiagnosticsRecorder()
-    private var diagnosticsServerId = "unknown"
     private var activeVideoTrack: VideoTrack? = null
     private var requestId: String = System.currentTimeMillis().toString(36) + "_" + UUID.randomUUID().toString()
     private var stopped = false
@@ -56,11 +52,9 @@ class CameraLiveViewerActivity : Activity() {
     private lateinit var renderer: SurfaceViewRenderer
     private lateinit var status: TextView
     private lateinit var stopButton: Button
-    private lateinit var exportButton: Button
     private lateinit var switchButton: Button
     private var currentFacing = "front"
     private var selectedResolution = "480"
-    private val diagnosticsCreateRequest = 9201
     private val timeout = Handler(Looper.getMainLooper())
     private val videoTimeout = Runnable {
         if (!gotVideo && !isFinishing) {
@@ -92,20 +86,6 @@ class CameraLiveViewerActivity : Activity() {
         val video = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(renderer, FrameLayout.LayoutParams(-1, -1))
-            setOnTouchListener { view, event ->
-                if (event.action == MotionEvent.ACTION_UP && room != null && view.width > 0 && view.height > 0) {
-                    sendCameraControl(
-                        "focus_lock", 1.0,
-                        x = (event.x / view.width).toDouble().coerceIn(0.0, 1.0),
-                        y = (event.y / view.height).toDouble().coerceIn(0.0, 1.0)
-                    )
-                    true
-                } else true
-            }
-        }
-        exportButton = Button(this).apply {
-            text = "EKSPOR DIAGNOSTIK (.JSON)"
-            setOnClickListener { exportDiagnostics() }
         }
         switchButton = Button(this).apply {
             text = "GANTI KE KAMERA BELAKANG"
@@ -119,7 +99,6 @@ class CameraLiveViewerActivity : Activity() {
         root.addView(status, LinearLayout.LayoutParams(-1, dp(48)))
         root.addView(video, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(switchButton, LinearLayout.LayoutParams(-1, dp(42)))
-        root.addView(exportButton, LinearLayout.LayoutParams(-1, dp(42)))
         root.addView(stopButton, LinearLayout.LayoutParams(-1, dp(48)))
         setContentView(root)
         timeout.postDelayed(videoTimeout, 45_000L)
@@ -216,8 +195,6 @@ class CameraLiveViewerActivity : Activity() {
                     return@launch
                 }
                 room = connection.room
-                diagnosticsServerId = connection.serverId
-                startDiagnostics(connection.room)
                 withContext(Dispatchers.IO) {
                     postJson("$WORKER/select-server", JSONObject()
                         .put("idToken", idToken).put("code", code)
@@ -252,8 +229,6 @@ class CameraLiveViewerActivity : Activity() {
                 eventsJob = null
                 leaseJob?.cancel()
                 leaseJob = null
-                diagnosticsJob?.cancel()
-                diagnosticsJob = null
                 if (failedRoom != null) {
                     // If the request reached the Worker but the response/lease failed,
                     // send an explicit end plus a session-scoped stop. This also blocks
@@ -285,46 +260,6 @@ class CameraLiveViewerActivity : Activity() {
     }
 
 
-    private fun startDiagnostics(targetRoom: Room) {
-        diagnosticsJob?.cancel()
-        diagnosticsJob = scope.launch {
-            while (!stopped && !isFinishing && room === targetRoom) {
-                val track = activeVideoTrack
-                val report = if (track != null) {
-                    runCatching { track.getRTCStats() }.getOrNull()
-                } else null
-                diagnostics.record(report, targetRoom.state.toString(), gotVideo)
-                delay(2_000L)
-            }
-        }
-    }
-
-    private fun exportDiagnostics() {
-        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
-            .format(java.util.Date())
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/json"
-            putExtra(Intent.EXTRA_TITLE, "SantetHP-camera-diagnostics-$stamp.json")
-        }
-        startActivityForResult(intent, diagnosticsCreateRequest)
-    }
-
-    @Deprecated("Deprecated in Android API")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != diagnosticsCreateRequest || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        try {
-            val json = diagnostics.toJson(diagnosticsServerId, requestId)
-            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(json) }
-                ?: error("Tidak dapat membuka berkas tujuan")
-            status.text = "Diagnostik berhasil diekspor • kirim berkas JSON ini kepada saya"
-        } catch (e: Exception) {
-            status.text = "Ekspor diagnostik gagal: " + (e.localizedMessage ?: "penyimpanan tidak tersedia")
-        }
-    }
-
     private fun stopAndClose() {
         if (stopped) { finish(); return }
         stopped = true
@@ -334,7 +269,6 @@ class CameraLiveViewerActivity : Activity() {
         room = null
         eventsJob?.cancel()
         leaseJob?.cancel()
-        diagnosticsJob?.cancel()
         leaseJob = null
         val stopScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         stopScope.launch {
@@ -378,28 +312,6 @@ class CameraLiveViewerActivity : Activity() {
                 status.text = "Gagal mengganti kamera: " + (e.localizedMessage ?: "koneksi data terputus")
             } finally {
                 if (!stopped && room === activeRoom) switchButton.isEnabled = true
-            }
-        }
-    }
-
-    private fun sendCameraControl(
-        control: String,
-        value: Double? = null,
-        value2: Double? = null,
-        x: Double? = null,
-        y: Double? = null,
-    ) {
-        val target = room ?: return
-        if (stopped) return
-        scope.launch {
-            runCatching {
-                target.localParticipant.publishData(
-                    CameraLiveLeaseProtocol.encodeControl(requestId, control, value, value2, x, y),
-                    DataPublishReliability.RELIABLE,
-                    CameraLiveLeaseProtocol.TOPIC
-                ).getOrThrow()
-            }.onFailure {
-                if (!isFinishing) status.text = "Kontrol kamera gagal dikirim: " + (it.localizedMessage ?: "koneksi data")
             }
         }
     }
