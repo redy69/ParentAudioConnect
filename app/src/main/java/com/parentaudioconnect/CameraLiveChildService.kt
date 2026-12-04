@@ -100,7 +100,14 @@ class CameraLiveChildService : LifecycleService() {
             ACTION_STOP -> {
                 if (isArmed()) arm()
                 val stopSession = intent.getStringExtra(EXTRA_REQUEST_ID)
-                if (!stopSession.isNullOrBlank() && stopSession == requestId) {
+                val activeSession = requestId
+                val stopOrder = stopSession?.substringBefore('_')?.toLongOrNull(36) ?: 0L
+                val activeOrder = activeSession?.substringBefore('_')?.toLongOrNull(36) ?: 0L
+                if (!stopSession.isNullOrBlank() && activeSession != null &&
+                    (stopSession == activeSession || (stopOrder > 0L && stopOrder > activeOrder))
+                ) {
+                    // A stop for a newer request also cancels any older publisher
+                    // that was still active while the new request was being delivered.
                     stopPublisher()
                 } else {
                     update("Perintah berhenti kamera lama diabaikan")
