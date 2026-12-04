@@ -227,6 +227,8 @@ class CameraLiveViewerActivity : Activity() {
                 eventsJob = null
                 leaseJob?.cancel()
                 leaseJob = null
+                diagnosticsJob?.cancel()
+                diagnosticsJob = null
                 if (failedRoom != null) {
                     // If the request reached the Worker but the response/lease failed,
                     // send an explicit end plus a session-scoped stop. This also blocks
