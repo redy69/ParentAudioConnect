@@ -153,7 +153,9 @@ class CameraLiveChildService : LifecycleService() {
             .remove("camera_pending_server")
             .remove("camera_pending_facing")
             .remove("camera_pending_resolution")
-            .apply()
+            // Persist the ended state before onTaskRemoved returns; Android may
+            // terminate the process immediately after the task is swiped away.
+            .commit()
     }
 
     private fun startPublisher(code: String) {
