@@ -1,0 +1,238 @@
+package com.santethp
+
+import android.app.Activity
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import io.livekit.android.AudioOptions
+import io.livekit.android.AudioType
+import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
+import io.livekit.android.renderer.SurfaceViewRenderer
+import io.livekit.android.room.Room
+import io.livekit.android.room.track.VideoTrack
+import com.google.firebase.auth.FirebaseAuth
+import com.google.android.gms.tasks.Task
+import kotlinx.coroutines.*
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** Minimal owner-side Camera Live viewer, independent from Audio Live. */
+class CameraLiveViewerActivity : Activity() {
+    companion object {
+        const val EXTRA_CODE = "camera_pairing_code"
+        private const val WORKER = "https://parent-audio-token.yudhis-r15.workers.dev"
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var room: Room? = null
+    private var eventsJob: Job? = null
+    private var requestId: String = UUID.randomUUID().toString()
+    private var stopped = false
+    private var gotVideo = false
+    private lateinit var renderer: SurfaceViewRenderer
+    private lateinit var status: TextView
+    private lateinit var stopButton: Button
+    private val timeout = Handler(Looper.getMainLooper())
+    private val videoTimeout = Runnable {
+        if (!gotVideo && !isFinishing) {
+            status.text = "Kamera belum mengirim video. Periksa siaga kamera dan koneksi HP anggota."
+            stopButton.text = "TUTUP"
+        }
+    }
+
+    private var code = ""
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        code = intent.getStringExtra(EXTRA_CODE).orEmpty()
+        if (code.isBlank()) { finish(); return }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setBackgroundColor(Color.WHITE)
+        }
+        status = TextView(this).apply {
+            text = "Menghubungkan ke kamera anggota…"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(20, 90, 62))
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+        }
+        renderer = SurfaceViewRenderer(this)
+        val video = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(renderer, FrameLayout.LayoutParams(-1, -1))
+        }
+        stopButton = Button(this).apply {
+            text = "BATALKAN / HENTIKAN"
+            setOnClickListener { stopAndClose() }
+        }
+        root.addView(status, LinearLayout.LayoutParams(-1, dp(54)))
+        root.addView(video, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(stopButton, LinearLayout.LayoutParams(-1, dp(54)))
+        setContentView(root)
+        timeout.postDelayed(videoTimeout, 45_000L)
+        connect()
+    }
+
+    private fun connect() {
+        scope.launch {
+            try {
+                status.text = "Meminta akses kamera…"
+                val user = FirebaseAuth.getInstance().currentUser
+                    ?: error("Sesi akun pemilik tidak tersedia")
+                val idToken = user.getIdToken(false).await().token ?: error("Token akun kosong")
+
+                // Camera Live starts with the main project. If it is unavailable,
+                // the owner may fail over and persist the successful project.
+                withContext(Dispatchers.IO) {
+                    postJson("$WORKER/select-server", JSONObject()
+                        .put("idToken", idToken).put("code", code)
+                        .put("kind", "camera").put("serverId", "main"))
+                }
+                val tokenResponse = withContext(Dispatchers.IO) {
+                    postJson("$WORKER/camera-token", JSONObject()
+                        .put("idToken", idToken).put("code", code).put("preferredServerId", "main"))
+                }
+                check(tokenResponse.optString("role") == "parent") {
+                    "Akun ini tidak memiliki akses sebagai pemilik perangkat"
+                }
+
+                val connection = withTimeout(42_000L) {
+                    LiveKitFailover.connectWithServer(
+                        response = tokenResponse,
+                        createRoom = {
+                            LiveKit.create(
+                                appContext = applicationContext,
+                                overrides = LiveKitOverrides(
+                                    audioOptions = AudioOptions(audioOutputType = AudioType.MediaAudioType())
+                                )
+                            )
+                        },
+                        prepareRoom = { candidate ->
+                            room = candidate
+                            try { candidate.initVideoRenderer(renderer) } catch (_: Exception) {}
+                            eventsJob?.cancel()
+                            eventsJob = scope.launch {
+                                candidate.events.collect { event ->
+                                    when (event) {
+                                        is RoomEvent.TrackSubscribed -> {
+                                            val videoTrack = event.track
+                                            if (videoTrack is VideoTrack) {
+                                                videoTrack.addRenderer(renderer)
+                                                gotVideo = true
+                                                timeout.removeCallbacks(videoTimeout)
+                                                status.text = "KAMERA ANGGOTA TERHUBUNG"
+                                            }
+                                        }
+                                        is RoomEvent.Disconnected -> if (room === candidate && !stopped) {
+                                            status.text = "Koneksi terputus. Tutup lalu sambungkan kembali."
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                            }
+                        },
+                        allowFallbackWhenPreferred = true
+                    )
+                }
+                if (stopped || isFinishing || room !== connection.room) {
+                    try { connection.room.disconnect() } catch (_: Exception) {}
+                    try { connection.room.release() } catch (_: Exception) {}
+                    return@launch
+                }
+                room = connection.room
+                withContext(Dispatchers.IO) {
+                    postJson("$WORKER/select-server", JSONObject()
+                        .put("idToken", idToken).put("code", code)
+                        .put("kind", "camera").put("serverId", connection.serverId))
+                    postJson("$WORKER/request-camera", JSONObject()
+                        .put("idToken", idToken).put("code", code)
+                        .put("requestId", requestId).put("sessionId", requestId)
+                        .put("action", "start").put("facing", "front").put("resolution", "360"))
+                }
+                status.text = "Terhubung ke server kamera • menunggu video anggota…"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isFinishing) status.text = "Gagal menghubungkan kamera: " + (e.localizedMessage ?: "periksa jaringan")
+                stopButton.text = "TUTUP"
+            }
+        }
+    }
+
+    private fun stopAndClose() {
+        if (stopped) { finish(); return }
+        stopped = true
+        timeout.removeCallbacks(videoTimeout)
+        val active = room
+        room = null
+        eventsJob?.cancel()
+        scope.launch(Dispatchers.IO) {
+            try {
+                val idToken = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
+                if (!idToken.isNullOrBlank()) {
+                    postJson("$WORKER/request-camera", JSONObject()
+                        .put("idToken", idToken).put("code", code)
+                        .put("requestId", UUID.randomUUID().toString()).put("sessionId", requestId)
+                        .put("action", "stop").put("facing", "front").put("resolution", "360"))
+                }
+            } catch (_: Exception) {}
+            try { active?.disconnect() } catch (_: Exception) {}
+            try { active?.release() } catch (_: Exception) {}
+        }
+        finish()
+    }
+
+    private fun postJson(endpoint: String, body: JSONObject): JSONObject {
+        val c = URL(endpoint).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"; c.connectTimeout = 12000; c.readTimeout = 12000
+            c.doOutput = true; c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val statusCode = c.responseCode
+            val stream = if (statusCode in 200..299) c.inputStream else c.errorStream
+            val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "{}")
+            if (statusCode !in 200..299) error(json.optString("error", "Server menolak permintaan"))
+            return json
+        } finally { c.disconnect() }
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        timeout.removeCallbacks(videoTimeout)
+        eventsJob?.cancel()
+        val active = room
+        room = null
+        if (active != null) CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try { active.disconnect() } catch (_: Exception) {}
+            try { active.release() } catch (_: Exception) {}
+        }
+        scope.cancel()
+        super.onDestroy()
+    }
+}
+
+private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { c ->
+    addOnCompleteListener { task ->
+        if (!c.isActive) return@addOnCompleteListener
+        if (task.isSuccessful) c.resume(task.result)
+        else c.resumeWithException(task.exception ?: IllegalStateException("Operasi Firebase gagal"))
+    }
+}
