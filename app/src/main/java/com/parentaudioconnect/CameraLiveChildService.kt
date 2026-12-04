@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
 import com.google.android.gms.tasks.Task
@@ -17,6 +18,8 @@ import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.audio.NoAudioHandler
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
@@ -54,6 +57,8 @@ class CameraLiveChildService : LifecycleService() {
     private var sessionJob: Job? = null
     private var expiryJob: Job? = null
     private var eventsJob: Job? = null
+    private var leaseWatchdogJob: Job? = null
+    @Volatile private var lastParentHeartbeatAt = 0L
     @Volatile private var requestId: String? = null
     @Volatile private var serverId: String? = null
     @Volatile private var facing = "front"
@@ -149,11 +154,35 @@ class CameraLiveChildService : LifecycleService() {
                 track = cameraTrack
                 cameraTrack.startCapture()
                 check(participant.publishVideoTrack(cameraTrack)) { "LiveKit gagal menerbitkan video" }
+                lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+                leaseWatchdogJob?.cancel()
+                val leaseSession = requestId
+                leaseWatchdogJob = scope.launch {
+                    while (leaseSession != null && requestId == leaseSession) {
+                        delay(1000L)
+                        if (SystemClock.elapsedRealtime() - lastParentHeartbeatAt >= 25_000L) {
+                            stopPublisher()
+                            break
+                        }
+                    }
+                }
                 eventsJob?.cancel()
                 eventsJob = scope.launch {
                     activeRoom.events.collect { event ->
-                        if (event is RoomEvent.Disconnected && room === activeRoom && requestId != null) {
-                            stopPublisher()
+                        when (event) {
+                            is RoomEvent.DataReceived -> {
+                                if (event.participant != null && event.topic == CameraLiveLeaseProtocol.TOPIC) {
+                                    val lease = CameraLiveLeaseProtocol.decode(event.data)
+                                    if (lease != null && lease.sessionId == requestId) {
+                                        when (lease.type) {
+                                            "start", "heartbeat" -> lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+                                            "end" -> stopPublisher()
+                                        }
+                                    }
+                                }
+                            }
+                            is RoomEvent.Disconnected -> if (room === activeRoom && requestId != null) stopPublisher()
+                            else -> Unit
                         }
                     }
                 }
@@ -172,6 +201,8 @@ class CameraLiveChildService : LifecycleService() {
     private fun stopPublisher() {
         sessionJob?.cancel(); sessionJob = null
         expiryJob?.cancel(); expiryJob = null
+        leaseWatchdogJob?.cancel(); leaseWatchdogJob = null
+        lastParentHeartbeatAt = 0L
         requestId = null
         scope.launch {
             releaseRoom()
@@ -196,7 +227,7 @@ class CameraLiveChildService : LifecycleService() {
     private fun disarm() {
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putBoolean("remote_camera_armed", false).apply()
         requestId = null
-        sessionJob?.cancel(); expiryJob?.cancel()
+        sessionJob?.cancel(); expiryJob?.cancel(); leaseWatchdogJob?.cancel()
         scope.launch { releaseRoom(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
     }
 
@@ -243,7 +274,7 @@ class CameraLiveChildService : LifecycleService() {
     override fun onBind(intent: Intent): IBinder? = super.onBind(intent)
 
     override fun onDestroy() {
-        sessionJob?.cancel(); expiryJob?.cancel(); eventsJob?.cancel()
+        sessionJob?.cancel(); expiryJob?.cancel(); eventsJob?.cancel(); leaseWatchdogJob?.cancel()
         val old = room; room = null; track = null
         if (old != null) CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try { old.localParticipant.setCameraEnabled(false) } catch (_: Exception) {}

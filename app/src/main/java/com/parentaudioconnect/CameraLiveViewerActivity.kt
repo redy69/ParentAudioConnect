@@ -19,6 +19,7 @@ import io.livekit.android.events.collect
 import io.livekit.android.renderer.SurfaceViewRenderer
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.VideoTrack
+import io.livekit.android.room.track.DataPublishReliability
 import com.google.firebase.auth.FirebaseAuth
 import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.*
@@ -40,6 +41,7 @@ class CameraLiveViewerActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var room: Room? = null
     private var eventsJob: Job? = null
+    private var leaseJob: Job? = null
     private var requestId: String = UUID.randomUUID().toString()
     private var stopped = false
     private var gotVideo = false
@@ -171,6 +173,14 @@ class CameraLiveViewerActivity : Activity() {
                         .put("requestId", requestId).put("sessionId", requestId)
                         .put("action", "start").put("facing", "front").put("resolution", "360"))
                 }
+                publishLease(connection.room, "start")
+                leaseJob?.cancel()
+                leaseJob = scope.launch {
+                    while (!stopped && !isFinishing && room === connection.room) {
+                        delay(5_000L)
+                        runCatching { publishLease(connection.room, "heartbeat") }
+                    }
+                }
                 status.text = "Terhubung ke server kamera • menunggu video anggota…"
             } catch (e: CancellationException) {
                 throw e
@@ -188,8 +198,11 @@ class CameraLiveViewerActivity : Activity() {
         val active = room
         room = null
         eventsJob?.cancel()
+        leaseJob?.cancel()
+        leaseJob = null
         val stopScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         stopScope.launch {
+            try { if (active != null) publishLease(active, "end") } catch (_: Exception) {}
             try {
                 val idToken = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
                 if (!idToken.isNullOrBlank()) {
@@ -205,6 +218,17 @@ class CameraLiveViewerActivity : Activity() {
         }
         finish()
     }
+
+    private suspend fun publishLease(target: Room, type: String) {
+        target.localParticipant.publishData(
+            CameraLiveLeaseProtocol.encode(type, requestId),
+            DataPublishReliability.RELIABLE,
+            CameraLiveLeaseProtocol.TOPIC
+        ).getOrThrow()
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onBackPressed() { stopAndClose() }
 
     private fun postJson(endpoint: String, body: JSONObject): JSONObject {
         val c = URL(endpoint).openConnection() as HttpURLConnection
@@ -225,11 +249,31 @@ class CameraLiveViewerActivity : Activity() {
     override fun onDestroy() {
         timeout.removeCallbacks(videoTimeout)
         eventsJob?.cancel()
+        leaseJob?.cancel()
         val active = room
         room = null
-        if (active != null) CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try { active.disconnect() } catch (_: Exception) {}
-            try { active.release() } catch (_: Exception) {}
+        if (active != null && !stopped && requestId.isNotBlank()) {
+            val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            cleanup.launch {
+                try { publishLease(active, "end") } catch (_: Exception) {}
+                try {
+                    val idToken = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token
+                    if (!idToken.isNullOrBlank()) {
+                        postJson("$WORKER/request-camera", JSONObject()
+                            .put("idToken", idToken).put("code", code)
+                            .put("requestId", UUID.randomUUID().toString()).put("sessionId", requestId)
+                            .put("action", "stop").put("facing", "front").put("resolution", "360"))
+                    }
+                } catch (_: Exception) {}
+                try { active.disconnect() } catch (_: Exception) {}
+                try { active.release() } catch (_: Exception) {}
+                cleanup.cancel()
+            }
+        } else if (active != null) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try { active.disconnect() } catch (_: Exception) {}
+                try { active.release() } catch (_: Exception) {}
+            }
         }
         scope.cancel()
         super.onDestroy()
