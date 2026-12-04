@@ -1,3 +1,4 @@
+// Camera Live protocol: data signaling is independent from media-track publishing.
 const PROJECT_ID = "parentaudioconnect";
 const encoder = new TextEncoder();
 
