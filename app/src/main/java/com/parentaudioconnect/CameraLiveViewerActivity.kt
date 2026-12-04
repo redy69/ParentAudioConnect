@@ -55,6 +55,8 @@ class CameraLiveViewerActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var stopButton: Button
     private lateinit var exportButton: Button
+    private lateinit var switchButton: Button
+    private var currentFacing = "front"
     private val diagnosticsCreateRequest = 9201
     private val timeout = Handler(Looper.getMainLooper())
     private val videoTimeout = Runnable {
@@ -92,12 +94,18 @@ class CameraLiveViewerActivity : Activity() {
             text = "EKSPOR DIAGNOSTIK (.JSON)"
             setOnClickListener { exportDiagnostics() }
         }
+        switchButton = Button(this).apply {
+            text = "GANTI KE KAMERA BELAKANG"
+            isEnabled = false
+            setOnClickListener { switchCamera() }
+        }
         stopButton = Button(this).apply {
             text = "BATALKAN / HENTIKAN"
             setOnClickListener { stopAndClose() }
         }
         root.addView(status, LinearLayout.LayoutParams(-1, dp(54)))
         root.addView(video, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(switchButton, LinearLayout.LayoutParams(-1, dp(50)))
         root.addView(exportButton, LinearLayout.LayoutParams(-1, dp(50)))
         root.addView(stopButton, LinearLayout.LayoutParams(-1, dp(54)))
         setContentView(root)
@@ -205,6 +213,9 @@ class CameraLiveViewerActivity : Activity() {
                         .put("requestId", requestId).put("sessionId", requestId)
                         .put("action", "start").put("facing", "front").put("resolution", "360"))
                 }
+                currentFacing = "front"
+                switchButton.isEnabled = true
+                switchButton.text = "GANTI KE KAMERA BELAKANG"
                 publishLease(connection.room, "start")
                 leaseJob?.cancel()
                 leaseJob = scope.launch {
@@ -303,6 +314,7 @@ class CameraLiveViewerActivity : Activity() {
     private fun stopAndClose() {
         if (stopped) { finish(); return }
         stopped = true
+        switchButton.isEnabled = false
         timeout.removeCallbacks(videoTimeout)
         val active = room
         room = null
@@ -329,9 +341,36 @@ class CameraLiveViewerActivity : Activity() {
         finish()
     }
 
-    private suspend fun publishLease(target: Room, type: String) {
+    private fun switchCamera() {
+        val activeRoom = room ?: return
+        if (stopped || !switchButton.isEnabled) return
+        val nextFacing = if (currentFacing == "front") "back" else "front"
+        switchButton.isEnabled = false
+        scope.launch {
+            try {
+                publishLease(activeRoom, "switch", nextFacing)
+                currentFacing = nextFacing
+                switchButton.text = if (nextFacing == "front") {
+                    "GANTI KE KAMERA BELAKANG"
+                } else {
+                    "GANTI KE KAMERA DEPAN"
+                }
+                status.text = if (nextFacing == "front") {
+                    "Memindahkan ke kamera depan…"
+                } else {
+                    "Memindahkan ke kamera belakang…"
+                }
+            } catch (e: Exception) {
+                status.text = "Gagal mengganti kamera: " + (e.localizedMessage ?: "koneksi data terputus")
+            } finally {
+                if (!stopped && room === activeRoom) switchButton.isEnabled = true
+            }
+        }
+    }
+
+    private suspend fun publishLease(target: Room, type: String, facing: String? = null) {
         target.localParticipant.publishData(
-            CameraLiveLeaseProtocol.encode(type, requestId),
+            CameraLiveLeaseProtocol.encode(type, requestId, facing),
             DataPublishReliability.RELIABLE,
             CameraLiveLeaseProtocol.TOPIC
         ).getOrThrow()
