@@ -24,6 +24,7 @@ on:
       - fix/family-member-inherit-livekit-server
       - fix/camera-live-mutual-presence-and-fast-connect
       - rebuild/camera-live-from-zero
+      - prepare/camera-live-per-request-room
 
 permissions:
   contents: write
