@@ -70,8 +70,9 @@ class CameraLiveChildService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         if (intent == null) {
             if (isArmed()) {
+                // If Android recreates the standby service, do not revive an old
+                // camera session. Only a fresh parent FCM request may start one.
                 arm()
-                restorePendingPublisher()
             }
             return if (isArmed()) START_STICKY else START_NOT_STICKY
         }
