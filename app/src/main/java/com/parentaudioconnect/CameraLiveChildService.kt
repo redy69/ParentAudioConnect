@@ -85,7 +85,10 @@ class CameraLiveChildService : LifecycleService() {
             return if (isArmed()) START_STICKY else START_NOT_STICKY
         }
         when (intent.action) {
-            ACTION_ARM -> arm()
+            ACTION_ARM -> {
+                arm()
+                if (isArmed()) restorePendingPublisher()
+            }
             ACTION_START -> {
                 // The standby service is already a camera foreground service while
                 // armed. Do not call startForeground(camera) again for every FCM:
@@ -376,6 +379,7 @@ class CameraLiveChildService : LifecycleService() {
     }
 
     private fun disarm() {
+        CameraLiveRecoveryReceiver.cancel(this)
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit().putBoolean("remote_camera_armed", false).apply()
         foregroundActive = false
         requestId = null
@@ -442,6 +446,7 @@ class CameraLiveChildService : LifecycleService() {
                 }
             )
         }
+        if (isArmed()) CameraLiveRecoveryReceiver.schedule(this, 2_000L)
         super.onTaskRemoved(rootIntent)
     }
 
