@@ -396,6 +396,7 @@ class CameraLiveViewerActivity : Activity() {
                                                 videoTrack.addRenderer(renderer)
                                                 if (objectTrackingEnabled) videoTrack.addRenderer(objectTracker)
                                                 activeVideoTrack = videoTrack
+                                                sendCameraControl("exposure_range")
                                                 gotVideo = true
                                                 timeout.removeCallbacks(videoTimeout)
                                                 status.text = "KAMERA ANGGOTA TERHUBUNG"
@@ -686,8 +687,10 @@ class CameraLiveViewerActivity : Activity() {
 
     override fun onDestroy() {
         timeout.removeCallbacks(videoTimeout)
-        activeVideoTrack?.let { runCatching { it.removeRenderer(objectTracker) } }
-        objectTracker.close()
+        if (::objectTracker.isInitialized) {
+            activeVideoTrack?.let { runCatching { it.removeRenderer(objectTracker) } }
+            objectTracker.close()
+        }
         eventsJob?.cancel()
         leaseJob?.cancel()
         diagnosticsJob?.cancel()
