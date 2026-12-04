@@ -148,7 +148,20 @@ class CameraLiveViewerActivity : Activity() {
                                                 status.text = "KAMERA ANGGOTA TERHUBUNG"
                                             }
                                         }
+                                        is RoomEvent.TrackUnsubscribed -> {
+                                            if (event.track is VideoTrack && room === candidate) {
+                                                gotVideo = false
+                                                status.text = "Siaran kamera anggota berhenti • menunggu sesi baru"
+                                            }
+                                        }
+                                        is RoomEvent.ParticipantDisconnected -> {
+                                            if (room === candidate && !stopped) {
+                                                gotVideo = false
+                                                status.text = "HP anggota terputus • kamera menunggu permintaan baru"
+                                            }
+                                        }
                                         is RoomEvent.Disconnected -> if (room === candidate && !stopped) {
+                                            gotVideo = false
                                             status.text = "Koneksi terputus. Tutup lalu sambungkan kembali."
                                         }
                                         else -> Unit
