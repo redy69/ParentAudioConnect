@@ -113,13 +113,13 @@ class CameraLiveChildService : LifecycleService() {
         sessionJob = scope.launch {
             try {
                 update("Permintaan diterima • menghubungkan kamera…")
-                val user = FirebaseAuth.getInstance().currentUser ?: error("Sesi anggota tidak tersedia")
+                val auth = FirebaseAuth.getInstance()\n                val user = auth.currentUser ?: auth.signInAnonymously().await().user ?: error("Sesi anggota tidak tersedia")
                 val idToken = user.getIdToken(false).await().token ?: error("Token akun kosong")
                 val response = postJson("$WORKER/camera-token", JSONObject()
                     .put("idToken", idToken).put("code", code).put("preferredServerId", serverId ?: "main"))
                 check(response.optString("role") == "child") { "Server tidak mengenali perangkat sebagai anggota" }
                 val connection = LiveKitFailover.connectWithServer(response, {
-                    LiveKit.create(applicationContext, overrides = LiveKitOverrides(
+                    LiveKit.create(appContext = applicationContext, overrides = LiveKitOverrides(
                         audioOptions = AudioOptions(audioHandler = NoAudioHandler())
                     ))
                 })
