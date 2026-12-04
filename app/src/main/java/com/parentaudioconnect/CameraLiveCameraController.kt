@@ -1,8 +1,10 @@
 package com.santethp
 
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CameraCharacteristics
 import android.util.Range
 import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.FocusMeteringAction
@@ -30,6 +32,7 @@ internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleO
         return when (control) {
             "zoom" -> {
                 val zoom = camera.cameraInfo.zoomState.value ?: return "Zoom kamera belum tersedia"
+                if (zoom.maxZoomRatio <= zoom.minZoomRatio) return "Zoom tidak didukung"
                 val target = (value ?: 1.0).toFloat().coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio)
                 cameraControl.setZoomRatio(target)
                 "Zoom " + String.format(java.util.Locale.US, "%.1f", target) + "x"
@@ -45,6 +48,9 @@ internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleO
                 val mode = if ((value ?: 1.0) >= 0.5) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
                     else CaptureRequest.CONTROL_AF_MODE_OFF
                 if (camera2 == null) return "Kontrol autofocus Camera2 tidak tersedia"
+                val supported = Camera2CameraInfo.from(camera.cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(mode) == true
+                if (!supported) return "Mode autofocus ini tidak didukung kamera"
                 val options = CaptureRequestOptions.Builder()
                     .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, mode).build()
                 camera2.setCaptureRequestOptions(options).addListener({}, Executor { it.run() })
@@ -61,12 +67,16 @@ internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleO
                 val action = FocusMeteringAction.Builder(
                     point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
                 ).disableAutoCancel().build()
+                if (!camera.cameraInfo.isFocusMeteringSupported(action)) return "Tap-to-focus tidak didukung kamera"
                 cameraControl.startFocusAndMetering(action)
                 "Fokus dan metering ditahan pada titik pilihan"
             }
             "ae_lock" -> {
                 if (camera2 == null) return "AE lock Camera2 tidak tersedia"
                 val lock = (value ?: 0.0) >= 0.5
+                val aeLockAvailable = Camera2CameraInfo.from(camera.cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
+                if (!aeLockAvailable) return "AE lock tidak didukung kamera"
                 val options = CaptureRequestOptions.Builder()
                     .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, lock).build()
                 camera2.setCaptureRequestOptions(options).addListener({}, Executor { it.run() })
@@ -81,6 +91,9 @@ internal class CameraLiveCameraController(private val lifecycleOwner: LifecycleO
                     4 -> CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT
                     else -> CaptureRequest.CONTROL_AWB_MODE_AUTO
                 }
+                val supportedModes = Camera2CameraInfo.from(camera.cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
+                if (supportedModes?.contains(mode) != true) return "Mode white balance ini tidak didukung kamera"
                 val options = CaptureRequestOptions.Builder()
                     .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, mode).build()
                 camera2.setCaptureRequestOptions(options).addListener({}, Executor { it.run() })
