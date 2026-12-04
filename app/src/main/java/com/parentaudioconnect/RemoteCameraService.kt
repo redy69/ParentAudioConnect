@@ -19,6 +19,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.media.MediaRecorder
@@ -45,6 +46,7 @@ import io.livekit.android.room.track.VideoPreset169
 import io.livekit.android.room.track.VideoPreset43
 import io.livekit.android.room.track.VideoEncoding
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.DataPublishReliability
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +89,7 @@ class RemoteCameraService : LifecycleService() {
         const val ACTION_REVOKE_AUDIO = "com.santethp.camera.REVOKE_AUDIO"
         const val ACTION_DISARM = "com.santethp.camera.DISARM"
         const val EXTRA_REQUEST_ID = "request_id"
+        const val EXTRA_SESSION_ID = "camera_session_id"
         const val EXTRA_SERVER_ID = "livekit_server_id"
         const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
@@ -118,6 +121,13 @@ class RemoteCameraService : LifecycleService() {
     private var reconnectJob: Job? = null
     private var pendingCameraRequestId: String? = null
     private var pendingCameraFacing: String = "front"
+    @Volatile private var activeCameraSessionId: String? = null
+    @Volatile private var endedCameraSessionId: String? = null
+    @Volatile private var lastParentHeartbeatAt: Long = 0L
+    private var parentPresenceWatchdogJob: Job? = null
+    private var childPresenceHeartbeatJob: Job? = null
+    @Volatile private var switchingCameraSessionId: String? = null
+    private var pendingSessionSwitchJob: Job? = null
     @Volatile private var cameraFacing: String = "front"
     @Volatile private var cameraResolution: String = "360"
     @Volatile private var connecting = false
@@ -127,6 +137,17 @@ class RemoteCameraService : LifecycleService() {
     @OptIn(ExperimentalCamera2Interop::class)
     override fun onCreate() {
         super.onCreate()
+        val cameraPrefs = getSharedPreferences("parent_audio", MODE_PRIVATE)
+        val interruptedSession = cameraPrefs.getString("remote_camera_active_session", null)
+            ?: cameraPrefs.getString("remote_camera_pending_session", null)
+        if (!interruptedSession.isNullOrBlank()) {
+            cameraPrefs.edit()
+                .putString("remote_camera_last_ended_session", interruptedSession)
+                .remove("remote_camera_active_session")
+                .remove("remote_camera_pending_session")
+                .apply()
+        }
+        endedCameraSessionId = cameraPrefs.getString("remote_camera_last_ended_session", null)
         createNotificationChannel()
         try {
             val provider = CameraXHelper.createCameraProvider(this)
@@ -146,10 +167,10 @@ class RemoteCameraService : LifecycleService() {
             ACTION_START_CAMERA -> {
                 preferredServerId = intent.getStringExtra(EXTRA_SERVER_ID)?.takeIf { it.isNotBlank() }
                 if (isArmed()) {
-                    val requestId = intent.getStringExtra(EXTRA_REQUEST_ID)
+                    val requestId = intent.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() } ?: intent.getStringExtra(EXTRA_REQUEST_ID)
                     val facing = intent.getStringExtra("facing") ?: "front"
                     if (room != null && preferredServerId != null && activeServerId != preferredServerId) {
-                        pendingCameraRequestId = requestId
+                        setPendingCameraRequest(requestId)
                         pendingCameraFacing = facing
                         val oldRoom = room
                         room = null
@@ -167,7 +188,7 @@ class RemoteCameraService : LifecycleService() {
                     } else if (room != null) {
                         startCamera(requestId, facing)
                     } else {
-                        pendingCameraRequestId = requestId
+                        setPendingCameraRequest(requestId)
                         pendingCameraFacing = facing
                         updateNotification("Koneksi kamera terputus • menyambungkan kembali…")
                         ensureCameraRoomConnected()
@@ -176,7 +197,7 @@ class RemoteCameraService : LifecycleService() {
                     updateNotification("Siaga kamera tidak aktif. Buka aplikasi anak dan aktifkan siaga kamera.")
                 }
             }
-            ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan")
+            ACTION_STOP_CAMERA -> stopCamera("Kamera dihentikan", intent.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() })
             ACTION_START_CAMERA_AUDIO -> {
                 cameraAudioMicEnabled = true
                 cameraAudioInternalEnabled = false
@@ -251,7 +272,9 @@ class RemoteCameraService : LifecycleService() {
             stopSelf()
             return
         }
-        ensureCameraRoomConnected()
+        // Standby must not open a LiveKit room or poll /camera-token.
+        // The parent sends ACTION_START_CAMERA via FCM when a real session is requested.
+        updateNotification("Siaga kamera aktif • menunggu permintaan orang tua")
     }
 
     private fun ensureCameraRoomConnected() {
@@ -261,15 +284,34 @@ class RemoteCameraService : LifecycleService() {
     }
 
     private fun scheduleCameraReconnect() {
-        if (!isArmed() || reconnectJob?.isActive == true) return
+        // A failed standby connection is not a reason to keep polling Firebase.
+        // Retry only while a parent-requested camera session is pending or active.
+        if (!isArmed() || (pendingCameraRequestId == null && activeCameraSessionId == null) ||
+            reconnectJob?.isActive == true
+        ) return
         reconnectJob = scope.launch {
-            // Keep retrying while standby remains enabled; network may take longer to return.
-            while (isArmed() && room == null) {
-                delay(3000)
-                if (isArmed() && room == null && !connecting) {
-                    connecting = true
-                    connectCameraRoom()
-                }
+            var attempt = 0
+            var waitMs = 3_000L
+            while (isArmed() && room == null &&
+                (pendingCameraRequestId != null || activeCameraSessionId != null) &&
+                attempt < 5
+            ) {
+                delay(waitMs)
+                if (!isArmed() || room != null ||
+                    (pendingCameraRequestId == null && activeCameraSessionId == null)
+                ) break
+                while (connecting) delay(500)
+                if (!isArmed() || room != null) break
+                connecting = true
+                connectCameraRoom()
+                attempt++
+                waitMs = (waitMs * 2).coerceAtMost(30_000L)
+            }
+            if (room == null && isArmed() &&
+                (pendingCameraRequestId != null || activeCameraSessionId != null)
+            ) {
+                updateNotification("Koneksi kamera belum berhasil • menunggu permintaan ulang orang tua")
+                if (activeCameraSessionId == null) setPendingCameraRequest(null)
             }
         }
     }
@@ -348,17 +390,30 @@ class RemoteCameraService : LifecycleService() {
                     roomEventsJob?.cancel()
                     roomEventsJob = scope.launch {
                         candidateRoom.events.collect { event ->
-                            if (event is RoomEvent.Disconnected && isArmed() &&
-                                room === candidateRoom
-                            ) {
+                        when (event) {
+                            is RoomEvent.DataReceived -> handleParentCameraPresence(event)
+                            is RoomEvent.Disconnected -> if (isArmed() && room === candidateRoom) {
+                                val lostTrack = cameraTrack
+                                // Turn the torch off while the old track still exposes its camera control.
+                                setCameraTorch(false)
                                 room = null
                                 cameraTrack = null
-
+                                cameraStopJob?.cancel()
+                                cameraStopJob = null
+                                if (lostTrack != null) {
+                                    scope.launch {
+                                        try { candidateRoom.localParticipant.unpublishTrack(lostTrack) } catch (_: Exception) { }
+                                        try { lostTrack.dispose() } catch (_: Exception) { }
+                                    }
+                                }
                                 updateNotification("Koneksi kamera terputus • mencoba menyambungkan kembali…")
-                                // The retry loop waits for this connection attempt to finish.
+                                // Keep the session lease alive during the 25-second grace period.
+                                // A successful reconnect republishes the active session's camera.
                                 scheduleCameraReconnect()
                             }
+                            else -> Unit
                         }
+                    }
                     }
                 }
             )
@@ -387,9 +442,9 @@ class RemoteCameraService : LifecycleService() {
 
             newRoom.localParticipant.setMicrophoneEnabled(false)
             updateNotification("Siaga kamera aktif • menunggu permintaan orang tua")
-            val queuedRequestId = pendingCameraRequestId
-            if (queuedRequestId != null) {
-                pendingCameraRequestId = null
+            val queuedRequestId = pendingCameraRequestId ?: activeCameraSessionId
+            if (queuedRequestId != null && queuedRequestId == activeCameraSessionId) {
+                setPendingCameraRequest(null)
                 startCamera(queuedRequestId, pendingCameraFacing)
             }
         } catch (error: CancellationException) {
@@ -405,6 +460,13 @@ class RemoteCameraService : LifecycleService() {
     }
 
     private fun startCamera(requestId: String?, facing: String) {
+        val sessionId = activeCameraSessionId
+        if (requestId != null && requestId == endedCameraSessionId) return
+        if (sessionId == null || (requestId != null && requestId != sessionId)) {
+            if (requestId != null) setPendingCameraRequest(requestId)
+            updateNotification("Menunggu konfirmasi sesi Camera Live dari orang tua…")
+            return
+        }
         if (cameraStopJob?.isActive == true) return
         cameraStopJob = scope.launch {
             try {
@@ -456,7 +518,8 @@ class RemoteCameraService : LifecycleService() {
                 )
                 // Audio is strictly opt-in from the parent. Opening Camera Live
                 // must never create an audio room or start playback capture.
-                updateNotification("KAMERA AKTIF • menunggu perintah audio orang tua")
+                startChildPresenceHeartbeat(sessionId)
+                updateNotification("KAMERA AKTIF • sesi terpantau dua arah")
                 if (cameraAudioMicEnabled || cameraAudioInternalEnabled) startCameraAudioOnDemand()
                 delay(MAX_CAMERA_SESSION_MS)
                 stopCamera("Sesi kamera berakhir otomatis setelah 30 menit")
@@ -880,7 +943,31 @@ class RemoteCameraService : LifecycleService() {
         }
     }
 
-    private fun stopCamera(message: String) {
+    private fun stopCamera(message: String, requestedSessionId: String? = null) {
+        if (requestedSessionId != null && activeCameraSessionId != null &&
+            requestedSessionId != activeCameraSessionId
+        ) return
+        val endingSessionId = activeCameraSessionId ?: requestedSessionId
+        if (endingSessionId != null) {
+            endedCameraSessionId = endingSessionId
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                .putString("remote_camera_last_ended_session", endingSessionId)
+                .remove("remote_camera_active_session")
+                .apply()
+        }
+        activeCameraSessionId = null
+        if (requestedSessionId == null || pendingCameraRequestId == endingSessionId) {
+            setPendingCameraRequest(null)
+        }
+        if (requestedSessionId == null || requestedSessionId == switchingCameraSessionId) {
+            pendingSessionSwitchJob?.cancel()
+            pendingSessionSwitchJob = null
+            switchingCameraSessionId = null
+        }
+        parentPresenceWatchdogJob?.cancel()
+        parentPresenceWatchdogJob = null
+        childPresenceHeartbeatJob?.cancel()
+        childPresenceHeartbeatJob = null
 
         exposureLockJob?.cancel()
         exposureLockJob = null
@@ -890,6 +977,9 @@ class RemoteCameraService : LifecycleService() {
         cameraAudioStartJob?.cancel()
         cameraAudioStartJob = null
         scope.launch {
+            if (endingSessionId != null) {
+                runCatching { publishCameraPresence("ended", endingSessionId) }
+            }
             stopCameraAudio()
             val participant = room?.localParticipant
             try { participant?.setMicrophoneEnabled(false) } catch (_: Exception) { }
@@ -906,6 +996,23 @@ class RemoteCameraService : LifecycleService() {
     }
 
     private fun disarm() {
+        val endingSessionId = activeCameraSessionId ?: pendingCameraRequestId
+        endingSessionId?.let { sessionId ->
+            endedCameraSessionId = sessionId
+            getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+                .putString("remote_camera_last_ended_session", sessionId)
+                .remove("remote_camera_active_session")
+                .apply()
+        }
+        activeCameraSessionId = null
+        lastParentHeartbeatAt = 0L
+        parentPresenceWatchdogJob?.cancel()
+        parentPresenceWatchdogJob = null
+        childPresenceHeartbeatJob?.cancel()
+        childPresenceHeartbeatJob = null
+        pendingSessionSwitchJob?.cancel()
+        pendingSessionSwitchJob = null
+        switchingCameraSessionId = null
         setCameraTorch(false)
         flashStopJob?.cancel()
         flashStopJob = null
@@ -915,13 +1022,16 @@ class RemoteCameraService : LifecycleService() {
         reconnectJob = null
         roomEventsJob?.cancel()
         roomEventsJob = null
-        pendingCameraRequestId = null
+        setPendingCameraRequest(null)
         cameraStopJob?.cancel()
         cameraStopJob = null
 
         getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
             .putBoolean("remote_camera_armed", false).apply()
         scope.launch {
+            if (endingSessionId != null) {
+                runCatching { publishCameraPresence("ended", endingSessionId) }
+            }
             // Fully stop the dedicated camera-audio publisher before shutting down
             // the standby service. Do not leave a microphone capture session alive.
             stopCameraAudio()
@@ -948,6 +1058,133 @@ class RemoteCameraService : LifecycleService() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+    }
+
+    private fun handleParentCameraPresence(event: RoomEvent.DataReceived) {
+        if (event.participant == null || event.topic != CameraLiveSessionProtocol.TOPIC) return
+        val message = CameraLiveSessionProtocol.decode(event.data) ?: return
+        val (type, sessionId) = message
+        when (type) {
+            "start" -> if (isArmed()) beginChildCameraSession(sessionId)
+            "heartbeat" -> {
+                if (activeCameraSessionId == sessionId) {
+                    lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+                } else if (activeCameraSessionId == null && isArmed()) {
+                    // A heartbeat is also proof that the parent session is still live.
+                    // It recovers the start if the first data packet or FCM command was missed.
+                    beginChildCameraSession(sessionId)
+                }
+            }
+            "end" -> if (activeCameraSessionId == sessionId || switchingCameraSessionId == sessionId) {
+                stopCamera("Sesi Camera Live dihentikan orang tua", sessionId)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun beginChildCameraSession(sessionId: String) {
+        if (sessionId == endedCameraSessionId || switchingCameraSessionId == sessionId) return
+
+        // The authenticated LiveKit start signal is the primary camera-start trigger.
+        // Do not depend on the separate FCM command arriving before the camera can start.
+        // Keep duplicate start messages idempotent while still allowing a failed start to retry.
+        if (activeCameraSessionId == sessionId) {
+            lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+            if (cameraTrack == null && cameraStopJob?.isActive != true && room != null) {
+                startCamera(sessionId, pendingCameraFacing)
+            }
+            return
+        }
+
+        setPendingCameraRequest(sessionId)
+        val previousSessionId = activeCameraSessionId
+        if (previousSessionId != null && previousSessionId != sessionId) {
+            // A new explicit parent session replaces the previous lease. Stop the old
+            // track first so the new session cannot inherit a stale camera publisher.
+            stopCamera("Sesi Camera Live sebelumnya ditutup")
+            scheduleChildCameraSessionSwitch(sessionId)
+            return
+        }
+        if (switchingCameraSessionId != null) {
+            // A still-newer session supersedes a switch already waiting for track cleanup.
+            pendingSessionSwitchJob?.cancel()
+            pendingSessionSwitchJob = null
+            switchingCameraSessionId = null
+            scheduleChildCameraSessionSwitch(sessionId)
+            return
+        }
+        activateChildCameraSession(sessionId)
+    }
+
+    private fun scheduleChildCameraSessionSwitch(sessionId: String) {
+        switchingCameraSessionId = sessionId
+        setPendingCameraRequest(sessionId)
+        pendingSessionSwitchJob = scope.launch {
+            while (isArmed() && switchingCameraSessionId == sessionId && cameraTrack != null) {
+                delay(100L)
+            }
+            if (isArmed() && switchingCameraSessionId == sessionId &&
+                pendingCameraRequestId == sessionId
+            ) {
+                switchingCameraSessionId = null
+                pendingSessionSwitchJob = null
+                activateChildCameraSession(sessionId)
+            }
+        }
+    }
+
+    private fun activateChildCameraSession(sessionId: String) {
+        if (sessionId == endedCameraSessionId) return
+        activeCameraSessionId = sessionId
+        getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+            .putString("remote_camera_active_session", sessionId).apply()
+        lastParentHeartbeatAt = SystemClock.elapsedRealtime()
+        parentPresenceWatchdogJob?.cancel()
+        parentPresenceWatchdogJob = scope.launch {
+            while (isArmed() && activeCameraSessionId == sessionId) {
+                delay(1000L)
+                if (SystemClock.elapsedRealtime() - lastParentHeartbeatAt >= CameraLiveSessionProtocol.TIMEOUT_MS) {
+                    runCatching { publishCameraPresence("ended", sessionId) }
+                    if (activeCameraSessionId == sessionId) {
+                        stopCamera("Sesi Camera Live berakhir • orang tua tidak lagi terhubung")
+                    }
+                    break
+                }
+            }
+        }
+        if (pendingCameraRequestId == sessionId && room != null) {
+            setPendingCameraRequest(null)
+            startCamera(sessionId, pendingCameraFacing)
+        }
+    }
+
+    private fun startChildPresenceHeartbeat(sessionId: String) {
+        childPresenceHeartbeatJob?.cancel()
+        childPresenceHeartbeatJob = scope.launch {
+            while (isArmed() && activeCameraSessionId == sessionId) {
+                delay(CameraLiveSessionProtocol.HEARTBEAT_INTERVAL_MS)
+                if (cameraTrack != null && room != null && activeCameraSessionId == sessionId) {
+                    runCatching { publishCameraPresence("heartbeat", sessionId) }
+                }
+            }
+        }
+    }
+
+    private suspend fun publishCameraPresence(type: String, sessionId: String) {
+        val activeRoom = room ?: return
+        activeRoom.localParticipant.publishData(
+            CameraLiveSessionProtocol.encode(type, sessionId),
+            DataPublishReliability.RELIABLE,
+            CameraLiveSessionProtocol.TOPIC
+        ).getOrThrow()
+    }
+
+    private fun setPendingCameraRequest(requestId: String?) {
+        pendingCameraRequestId = requestId
+        val editor = getSharedPreferences("parent_audio", MODE_PRIVATE).edit()
+        if (requestId.isNullOrBlank()) editor.remove("remote_camera_pending_session")
+        else editor.putString("remote_camera_pending_session", requestId)
+        editor.apply()
     }
 
     private fun isArmed(): Boolean =
@@ -1020,7 +1257,21 @@ class RemoteCameraService : LifecycleService() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Removing the app task from Recents must not end the child's
+        // foreground camera service or its active parent-controlled session.
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        activeCameraSessionId = null
+        parentPresenceWatchdogJob?.cancel()
+        parentPresenceWatchdogJob = null
+        childPresenceHeartbeatJob?.cancel()
+        childPresenceHeartbeatJob = null
+        pendingSessionSwitchJob?.cancel()
+        pendingSessionSwitchJob = null
+        switchingCameraSessionId = null
         setCameraTorch(false)
         flashStopJob?.cancel()
         flashStopJob = null

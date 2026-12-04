@@ -46,12 +46,12 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-async function createLiveKitToken(apiKey, apiSecret, uid, room, canPublish) {
+async function createLiveKitToken(apiKey, apiSecret, uid, room, canPublish, canPublishData = canPublish) {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "HS256", typ: "JWT" };
   const payload = {
     iss: apiKey, sub: uid, iat: now, nbf: now - 5, exp: now + 600,
-    video: { roomJoin: true, room, canPublish, canSubscribe: true, canPublishData: canPublish }
+    video: { roomJoin: true, room, canPublish, canSubscribe: true, canPublishData }
   };
   const unsigned = base64url(encoder.encode(JSON.stringify(header))) + "." +
     base64url(encoder.encode(JSON.stringify(payload)));
@@ -61,28 +61,46 @@ async function createLiveKitToken(apiKey, apiSecret, uid, room, canPublish) {
   return unsigned + "." + base64url(new Uint8Array(signature));
 }
 
+function addLiveKitProject(projects, id, key, secret, url) {
+  if (typeof key === "string" && key && typeof secret === "string" && secret &&
+      typeof url === "string" && /^wss:\/\/[a-z0-9.-]+$/i.test(url)) {
+    projects.push({ id, apiKey: key, apiSecret: secret, url });
+  }
+}
+
+// Existing Audio Live keeps its established, unnumbered/backup variable names.
 function getLiveKitProjects(env) {
   const projects = [];
-  const add = (id, key, secret, url) => {
-    if (typeof key === "string" && key && typeof secret === "string" && secret &&
-        typeof url === "string" && /^wss:\/\/[a-z0-9.-]+$/i.test(url)) {
-      projects.push({ id, apiKey: key, apiSecret: secret, url });
-    }
-  };
-  add("main", env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, env.LIVEKIT_URL);
+  addLiveKitProject(projects, "main", env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, env.LIVEKIT_URL);
   for (let i = 2; i <= 5; i++) {
-    add("backup-" + i, env["LIVEKIT_BACKUP_" + i + "_API_KEY"],
+    addLiveKitProject(projects, "backup-" + i, env["LIVEKIT_BACKUP_" + i + "_API_KEY"],
       env["LIVEKIT_BACKUP_" + i + "_API_SECRET"], env["LIVEKIT_BACKUP_" + i + "_URL"]);
   }
   return projects;
 }
 
-async function createLiveKitCandidates(projects, uid, room, canPublish) {
+// Camera Live uses the same established ParentAudioConnect variable names
+// as Audio Live. Keep this function separate so camera routing can evolve
+// independently without introducing FamilyLink's numbered variable scheme.
+function getCameraLiveKitProjects(env) {
+  const projects = [];
+  addLiveKitProject(projects, "main",
+    env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, env.LIVEKIT_URL);
+  for (let i = 2; i <= 5; i++) {
+    addLiveKitProject(projects, "backup-" + i,
+      env["LIVEKIT_BACKUP_" + i + "_API_KEY"],
+      env["LIVEKIT_BACKUP_" + i + "_API_SECRET"],
+      env["LIVEKIT_BACKUP_" + i + "_URL"]);
+  }
+  return projects;
+}
+
+async function createLiveKitCandidates(projects, uid, room, canPublish, canPublishData = canPublish) {
   const candidates = [];
   for (const project of projects) {
     try {
       const token = await createLiveKitToken(
-        project.apiKey, project.apiSecret, uid, room, canPublish
+        project.apiKey, project.apiSecret, uid, room, canPublish, canPublishData
       );
       candidates.push({ id: project.id, token, serverUrl: project.url });
     } catch (_) {
@@ -180,7 +198,7 @@ async function getFcmAccessToken(env) {
   return { accessToken: result.access_token, projectId: account.project_id };
 }
 
-async function sendCameraRequest(env, fcmToken, code, requestId, command, facing, serverId, resolution) {
+async function sendCameraRequest(env, fcmToken, code, requestId, command, facing, serverId, resolution, sessionId) {
   const credentials = await getFcmAccessToken(env);
   const response = await fetch(
     "https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(credentials.projectId) + "/messages:send",
@@ -193,7 +211,7 @@ async function sendCameraRequest(env, fcmToken, code, requestId, command, facing
       body: JSON.stringify({
         message: {
           token: fcmToken,
-          data: { command, code, requestId, facing, resolution: resolution || "720", serverId: serverId || "main" },
+          data: { command, code, requestId, sessionId: sessionId || "", facing, resolution: resolution || "720", serverId: serverId || "main" },
           android: { priority: "HIGH", ttl: "30s" }
         }
       })
@@ -285,7 +303,9 @@ export default {
       if (url.pathname === "/select-server") {
         const kind = body.kind === "camera" ? "camera" : body.kind === "audio" ? "audio" : null;
         const serverId = String(body.serverId || "");
-        const projects = getLiveKitProjects(env);
+        const projects = kind === "camera"
+          ? getCameraLiveKitProjects(env)
+          : getLiveKitProjects(env);
         if (!kind || !projects.some(project => project.id === serverId)) {
           return jsonResponse({ error: "Invalid LiveKit server selection" }, 400);
         }
@@ -404,6 +424,11 @@ export default {
         if (typeof body.requestId !== "string" || !/^[A-Za-z0-9_-]{8,80}$/.test(body.requestId)) {
           return jsonResponse({ error: "Invalid request ID" }, 400);
         }
+        const sessionId = typeof body.sessionId === "string" &&
+          /^[A-Za-z0-9_-]{8,80}$/.test(body.sessionId) ? body.sessionId : "";
+        if (body.sessionId != null && body.sessionId !== "" && !sessionId) {
+          return jsonResponse({ error: "Invalid Camera Live session ID" }, 400);
+        }
         const action = body.action || "start";
         const commands = { start: "CAMERA_START", switch: "CAMERA_SWITCH", stop: "CAMERA_STOP", resolution: "CAMERA_RESOLUTION", audio_start: "CAMERA_AUDIO_START", audio_stop: "CAMERA_AUDIO_STOP", camera_audio_mic_start: "CAMERA_AUDIO_MIC_START", camera_audio_mic_stop: "CAMERA_AUDIO_MIC_STOP", camera_audio_internal_start: "CAMERA_AUDIO_INTERNAL_START", camera_audio_internal_stop: "CAMERA_AUDIO_INTERNAL_STOP", camera_torch_on: "CAMERA_TORCH_ON", camera_torch_off: "CAMERA_TORCH_OFF" };
         const command = commands[action];
@@ -418,11 +443,15 @@ export default {
         }
         const facing = body.facing === "front" ? "front" : "back";
         const resolution = ["240", "360", "480", "540", "720"].includes(String(body.resolution)) ? String(body.resolution) : "720";
-        await sendCameraRequest(env, childFcmToken, code, body.requestId, command, facing, fields.cameraLiveKitServerId?.stringValue || "main", resolution);
+        await sendCameraRequest(env, childFcmToken, code, body.requestId, command, facing, fields.cameraLiveKitServerId?.stringValue || "main", resolution, sessionId);
         return jsonResponse({ sent: true, requestId: body.requestId, action });
       }
 
-      const liveKitProjects = getLiveKitProjects(env);
+      const isCameraTokenRoute = url.pathname === "/camera-token" ||
+        url.pathname === "/camera-audio-token";
+      const liveKitProjects = isCameraTokenRoute
+        ? getCameraLiveKitProjects(env)
+        : getLiveKitProjects(env);
       if (liveKitProjects.length === 0) {
         return jsonResponse({ error: "No LiveKit server is configured" }, 500);
       }
@@ -464,7 +493,7 @@ export default {
         if (isParent && !hasPermission("camera")) return jsonResponse({ error: "Camera access is not enabled by the Owner" }, 403);
         const cameraRoom = roomBase + "_camera";
         const servers = await createLiveKitCandidates(
-          liveKitProjects, callerUid, cameraRoom, !isParent
+          liveKitProjects, callerUid, cameraRoom, !isParent, true
         );
         const primary = servers[0];
         return jsonResponse({

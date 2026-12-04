@@ -191,6 +191,7 @@ class ParentAudioMessagingService : FirebaseMessagingService() {
                         else -> RemoteCameraService.ACTION_START_CAMERA
                     }
                     putExtra(RemoteCameraService.EXTRA_REQUEST_ID, message.data["requestId"])
+                    putExtra(RemoteCameraService.EXTRA_SESSION_ID, message.data["sessionId"])
                     putExtra(RemoteCameraService.EXTRA_SERVER_ID, message.data["serverId"])
                     putExtra("facing", message.data["facing"] ?: "back")
                     putExtra("resolution", message.data["resolution"] ?: "720")
